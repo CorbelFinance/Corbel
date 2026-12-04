@@ -1,0 +1,19 @@
+# CORBEL bridge between Robinhood Chain and Elysium on Hyperlane warp route contracts.
+# Libraries: npm install (pulls @hyperlane-xyz/core 12.4.0, which ships OpenZeppelin 4.9.3 and forge-std).
+# Fork tests read live chains through a read-only RPC on 127.0.0.1 (8550 Robinhood Chain, 8548 Elysium).
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = []
+solc_version = "0.8.26"
+evm_version = "shanghai"
+optimizer = true
+optimizer_runs = 200
+allow_paths = ["node_modules/@hyperlane-xyz/core"]
+remappings = [
+  "@hyperlane/=node_modules/@hyperlane-xyz/core/contracts/",
+  "@openzeppelin/contracts/=node_modules/@hyperlane-xyz/core/dependencies/@openzeppelin-contracts-4.9.3/contracts/",
+  "@openzeppelin/contracts-upgradeable/=node_modules/@hyperlane-xyz/core/dependencies/@openzeppelin-contracts-upgradeable-4.9.3/contracts/",
+  "forge-std/=node_modules/@hyperlane-xyz/core/dependencies/forge-std-1.9.2/src/",
+]

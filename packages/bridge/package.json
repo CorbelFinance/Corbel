@@ -1,0 +1,8 @@
+{
+  "name": "@corbel/bridge",
+  "private": true,
+  "license": "MIT",
+  "devDependencies": {
+    "@hyperlane-xyz/core": "12.4.0"
+  }
+}
