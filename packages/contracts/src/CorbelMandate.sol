@@ -31,6 +31,10 @@ import {IERC20Min, IPoolManager, IV2Factory, IV2Pair, IV2Router, PoolKey, SwapPa
  * A trade that breaks a rule does not revert: nothing is swapped, the violation is recorded, `slashBps` of
  * the agent's bond goes to the owner, and after `strikesToFreeze` violations the agent is frozen and the
  * rest of its bond goes to the owner too. Output always stays in the vault. Only the owner withdraws.
+ *
+ * WATCHDOG   optional: the owner may name a watchdog, a separate process with one right only: to pause the agent's
+ *            trading, with a reason on chain. It cannot trade, withdraw, change a rule or touch the bond. Only the owner
+ *            resumes. A pause is not a violation: no strike, no slash.
  */
 contract CorbelMandate is ReentrancyGuard {
     using SafeTransfer for address;
@@ -97,6 +101,12 @@ contract CorbelMandate is ReentrancyGuard {
 
     address public agent;
     bool public frozen;
+    /// WATCHDOG: who may pause (0 = none) and whether trading is paused
+    address public watchdog;
+    bool public paused;
+    event WatchdogSet(address indexed watchdog);
+    event Paused(address indexed by, string reason);
+    event Resumed();
     Rules public rules;
     mapping(address => Limit) public limits;
     mapping(address => mapping(uint256 => uint256)) public spentOnDay;
@@ -246,6 +256,23 @@ contract CorbelMandate is ReentrancyGuard {
 
     /// Replace or revoke the agent at any time (address(0) stops all trading). Slashes are paid the moment a rule is
     /// broken, so whatever bond is left belongs to the old agent and goes back to it now; the owner never takes it.
+    function setWatchdog(address w) external onlyOwner {
+        watchdog = w;
+        emit WatchdogSet(w);
+    }
+
+    /// The watchdog's only right (the owner has it too): stop the agent's trading until the owner resumes it.
+    function pause(string calldata reason) external {
+        require(msg.sender == watchdog || msg.sender == owner, "watchdog");
+        paused = true;
+        emit Paused(msg.sender, reason);
+    }
+
+    function resume() external onlyOwner {
+        paused = false;
+        emit Resumed();
+    }
+
     function setAgent(address a) external onlyOwner nonReentrant {
         address old = agent;
         uint256 back = bond;
@@ -355,6 +382,7 @@ contract CorbelMandate is ReentrancyGuard {
     function _pre(address tokenIn, address tokenOut, uint256 amountIn, string calldata memo) internal returns (bool) {
         require(msg.sender == agent && agent != address(0), "agent");
         require(!frozen, "frozen");
+        require(!paused, "paused");
         Rule r = check(tokenIn, tokenOut, amountIn);
         if (r != Rule.None) {
             _violate(r, tokenIn, tokenOut, amountIn, memo);

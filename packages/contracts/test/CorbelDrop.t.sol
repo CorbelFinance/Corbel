@@ -23,7 +23,7 @@ contract CorbelDropTest is Base {
 
     function setUp() public {
         t = new MockToken(18);
-        drop = new CorbelDrop(address(t), safe, 14 days); // owner, 2026-11-23: 14 days to claim
+        drop = new CorbelDrop(address(t), safe, 14 days); // 14 days to claim
         t.mint(address(drop), 5_000_000e18); // the season's whole budget, visible before it starts
     }
 

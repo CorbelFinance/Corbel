@@ -8,6 +8,7 @@ interface Vm {
     function startPrank(address who) external;
     function stopPrank() external;
     function warp(uint256 t) external;
+    function roll(uint256 n) external;
     function expectRevert(bytes calldata reason) external;
     function expectRevert() external;
     function label(address who, string calldata name) external;

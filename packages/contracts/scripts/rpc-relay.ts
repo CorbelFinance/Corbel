@@ -28,7 +28,10 @@ http
     const raw = Buffer.concat(chunks).toString("utf8");
     try {
       if (refused(JSON.parse(raw))) return void res.writeHead(403, { "content-type": "application/json" }).end('{"error":"relay is read-only"}');
-      const up = await limitedFetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: raw });
+      // the shared limiter knows only Robinhood Chain's endpoints: an Elysium fork goes straight to its node,
+      // read-only all the same
+      const send = process.env.RELAY_CHAIN === "elysium" ? fetch : limitedFetch;
+      const up = await send(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: raw });
       res.writeHead(up.status, { "content-type": "application/json" }).end(Buffer.from(await up.arrayBuffer()));
     } catch {
       res.writeHead(502).end();

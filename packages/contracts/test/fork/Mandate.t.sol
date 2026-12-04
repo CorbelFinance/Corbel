@@ -137,6 +137,44 @@ contract MandateForkTest is Base {
         eq(m.strikes(), 0, "no strike");
     }
 
+    function test_watchdogPausesAndOnlyOwnerResumes() public {
+        address dog = address(0xD06);
+        _fundWeth();
+        address[] memory p = new address[](2);
+        p[0] = WETH;
+        p[1] = USDG;
+        uint256 q = ROUTER.getAmountsOut(0.1 ether, p)[1];
+        // no watchdog named: a stranger cannot pause
+        vm.prank(dog);
+        vm.expectRevert(bytes("watchdog"));
+        m.pause("not mine");
+        vm.prank(owner);
+        m.setWatchdog(dog);
+        vm.prank(dog);
+        m.pause("drawdown 12% in one hour");
+        ok(m.paused(), "paused");
+        // the agent cannot trade while paused, and the refusal is not a strike
+        vm.prank(agent);
+        vm.expectRevert(bytes("paused"));
+        m.tradeV2(p, 0.1 ether, (q * 9_950) / 10_000, "try");
+        eq(m.strikes(), 0, "no strike for a pause");
+        // the watchdog has no other right
+        vm.startPrank(dog);
+        vm.expectRevert();
+        m.resume();
+        vm.expectRevert();
+        m.withdraw(WETH, dog, 1);
+        vm.expectRevert();
+        m.setAgent(dog);
+        vm.stopPrank();
+        // the owner resumes, and the same trade goes through
+        vm.prank(owner);
+        m.resume();
+        vm.prank(agent);
+        (bool traded, ) = m.tradeV2(p, 0.1 ether, (q * 9_950) / 10_000, "after resume");
+        ok(traded, "traded after resume");
+    }
+
     function _fundWeth() internal {
         vm.deal(owner, 1 ether);
         vm.startPrank(owner);
