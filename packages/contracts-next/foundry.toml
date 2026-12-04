@@ -1,0 +1,29 @@
+# Corbel contracts: wallet, Uniswap v4 hooks, identity and Corbel One.
+# Build and test only. Libraries: forge install foundry-rs/forge-std OpenZeppelin/openzeppelin-contracts@v4.9.3
+# Fork tests read live chains through a read-only RPC on 127.0.0.1 (8550 Robinhood Chain, 8548 Elysium).
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+cache_path = "cache"
+libs = ["lib"]
+solc_version = "0.8.26"
+offline = true
+optimizer = true
+optimizer_runs = 200
+# several contracts need it (stack depth)
+via_ir = true
+evm_version = "cancun"
+# v4: read-only copy of the live PoolManager runtime code for local hook tests
+fs_permissions = [{ access = "read", path = "./test/v4/data" }]
+
+[fuzz]
+runs = 256
+
+[invariant]
+runs = 64
+depth = 32
+
+[rpc_endpoints]
+robinhood = "http://127.0.0.1:8550"
+elysium = "http://127.0.0.1:8548"
