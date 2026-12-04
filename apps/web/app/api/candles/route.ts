@@ -1,5 +1,7 @@
 import { parseAddress } from "@corbel/data/chain";
 import { candlesOf } from "@/lib/candleStore";
+import { netOf } from "@/lib/net";
+import { elyCandlesBody } from "@/lib/elyAdapt";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -17,5 +19,11 @@ export async function GET(req: Request) {
   const before = Math.floor(Number(u.searchParams.get("before")) || Date.now() / 1000);
   const days = Math.min(400, Math.max(1, Number(u.searchParams.get("days")) || 14));
   if (!token || !TFS.has(tf === 300 ? 300 : tf)) return Response.json({ error: "Pass a token and a known interval." }, { status: 400 });
+  if (netOf(req) === "elysium") {
+    // Elysium keeps the last day: older pages are empty
+    if (before < Date.now() / 1000 - 86_400) return Response.json({ bars: [] });
+    const b = await elyCandlesBody(token, tf).catch(() => ({ bars: [] }));
+    return Response.json({ bars: b.bars.filter((x) => x.t < before) });
+  }
   return Response.json({ bars: candlesOf(token, tf, before, days) }, { headers: { "Cache-Control": "public, max-age=60" } });
 }

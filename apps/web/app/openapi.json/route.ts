@@ -22,7 +22,7 @@ export function GET() {
       operationId: `x402_${id}`,
       summary: t.what,
       tags: ["paid"],
-      "x-payment": { protocol: "x402", scheme: "exact", network: NETWORK, asset: USDG, amountUsd: PRICES[id], currency: "USDG", header: "X-PAYMENT" },
+      "x-payment": { protocol: "x402", scheme: "exact", network: NETWORK, asset: USDG, amountUsd: PRICES[id], currency: "USDG", header: "X-PAYMENT", holderPrice: "lower for $CORBEL holders: add ?payer=<wallet> and the 402 quotes that wallet's price" },
       ...(PARAMS[id] ? { parameters: PARAMS[id] } : {}),
       ...(t.method === "POST"
         ? {

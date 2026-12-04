@@ -111,15 +111,36 @@ export function Header() {
               </div>
             </div>
           </details>
-          {NAV.map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              className="flex h-9 items-center px-3 font-mono text-xs uppercase tracking-[0.08em] text-muted transition-colors hover:text-text"
-            >
-              {n.label}
-            </Link>
-          ))}
+          {NAV.map((n) =>
+            n.children ? (
+              <div key={n.href} className="group/m relative">
+                <Link href={n.href} className="flex h-9 items-center gap-1 whitespace-nowrap px-3 font-mono text-xs uppercase tracking-[0.08em] text-muted transition-colors hover:text-text group-hover/m:text-text group-focus-within/m:text-text">
+                  {n.label}
+                  <span aria-hidden className="text-[10px]">▾</span>
+                </Link>
+                <div className="invisible absolute right-0 top-full z-50 pt-2 opacity-0 transition-opacity group-focus-within/m:visible group-focus-within/m:opacity-100 group-hover/m:visible group-hover/m:opacity-100">
+                  <ul className="w-64 border border-line bg-surface p-1.5">
+                    {n.children.map((c) => (
+                      <li key={c.href}>
+                        <Link href={c.href} className="block px-3 py-2.5 transition-colors hover:bg-[#171717]">
+                          <span className="block font-mono text-xs uppercase tracking-[0.08em] text-text">{c.label}</span>
+                          <span className="mt-0.5 block text-[12.5px] leading-snug text-muted">{c.line}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            ) : (
+              <Link
+                key={n.href}
+                href={n.href}
+                className="flex h-9 items-center whitespace-nowrap px-3 font-mono text-xs uppercase tracking-[0.08em] text-muted transition-colors hover:text-text"
+              >
+                {n.label}
+              </Link>
+            ),
+          )}
         </nav>
         <div className="ml-auto flex items-center gap-3 lg:ml-0">
           <NetStatus className="hidden xl:flex" block={false} />
@@ -164,8 +185,8 @@ function MobileMenu() {
           ))}
         </ul>
         <ul className="mt-6 grid grid-cols-2 gap-2">
-          {NAV.map((n) => (
-            <li key={n.href}>
+          {NAV.flatMap((n): { label: string; href: string }[] => n.children ?? [n]).map((n) => (
+            <li key={n.href + n.label}>
               <Link href={n.href} className="block border border-line px-3 py-3 font-mono text-xs uppercase tracking-[0.08em]">
                 {n.label}
               </Link>

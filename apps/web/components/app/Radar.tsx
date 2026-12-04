@@ -1,5 +1,6 @@
 "use client";
 
+import { useNet } from "./useNet";
 import { RiskChips, useRisk } from "./RiskChips";
 import { WatchButton } from "./WatchButton";
 import Link from "next/link";
@@ -55,6 +56,7 @@ const FILTERS = [
 
 /** New pools from the local index. The browser only talks to /api/radar. */
 export function Radar() {
+  const chainNet = useNet();
   const [kind, setKind] = useState<(typeof FILTERS)[number]["id"]>("all");
   const [hideDead, setHideDead] = useState(true);
   const [find, setFind] = useState("");
@@ -63,8 +65,9 @@ export function Radar() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (k: string, before?: number) => {
+  const load = useCallback(async (k: string, before?: number, auto = false) => {
     const qs = new URLSearchParams({ limit: "40" });
+    if (auto) qs.set("auto", "1");
     if (k !== "all") qs.set("kind", k);
     if (before) qs.set("before", String(before));
     const r = await fetch(`/api/radar?${qs}`, { cache: "no-store" });
@@ -75,10 +78,10 @@ export function Radar() {
 
   useEffect(() => {
     let alive = true;
-    const tick = async () => {
+    const tick = async (auto = true) => {
       if (document.hidden) return;
       try {
-        const f = await load(kind);
+        const f = await load(kind, undefined, auto);
         if (alive) {
           if (f.bps) BLOCK_S = 1 / f.bps;
           setFeed(f);
@@ -90,7 +93,7 @@ export function Radar() {
     };
     void Promise.resolve().then(() => {
       setOlder([]);
-      void tick();
+      void tick(false);
     });
     const id = setInterval(tick, REFRESH_MS);
     return () => {
@@ -174,7 +177,7 @@ export function Radar() {
 
       <div tabIndex={0} role="region" aria-label="Pool list, scrollable" className="relative max-h-[min(34rem,68vh)] overflow-auto">
         <table className="w-full min-w-[760px] border-collapse text-left text-sm">
-          <caption className="sr-only">New pools on Robinhood Chain, newest first</caption>
+          <caption className="sr-only">{`New pools on ${chainNet === "elysium" ? "Elysium" : "Robinhood Chain"}, newest first`}</caption>
           <thead>
             <tr className="sticky top-0 z-10 border-b border-line bg-[color-mix(in_srgb,var(--surface)_96%,var(--bg))]">
               {["Age", "Token", "Pool", "Signal", ""].map((h, i) => (

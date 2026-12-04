@@ -7,9 +7,10 @@
 import { useEffect, useState } from "react";
 import { BRAND, ROAD_BLOCKS } from "@corbel/config";
 import { cx } from "@corbel/ui";
+import { MailText } from "./NoMangle";
 
 const OPTS = [...ROAD_BLOCKS.map((b) => ({ id: b.id as string, label: b.label, tone: b.tone })), { id: "other", label: "Something new", tone: "#e6ece9" }];
-export const TELEGRAM = "https://t.me/corbelfinance";
+export const TELEGRAM = "https://t.me/CorbelChannel";
 const TG_DIRECT = `${TELEGRAM}?direct`;
 
 export function WishForm() {
@@ -42,7 +43,8 @@ export function WishForm() {
       </fieldset>
 
       <div className="relative mt-7 grid gap-3 sm:grid-cols-2">
-        <a href={mail} className="group flex items-center gap-4 rounded-2xl border border-[#2a2a2a] bg-[#0a0a0a] p-4 transition-colors hover:border-(--t)" style={{ ["--t" as string]: opt.tone }}>
+        {/* the mail link is opened from the browser: an address is never written into the page's HTML */}
+        <a href="#write" onClick={(e) => (e.preventDefault(), (window.location.href = mail))} className="group flex items-center gap-4 rounded-2xl border border-[#2a2a2a] bg-[#0a0a0a] p-4 transition-colors hover:border-(--t)" style={{ ["--t" as string]: opt.tone }}>
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl" style={{ background: `${opt.tone}1f`, color: opt.tone }}>
             <svg viewBox="0 0 24 24" aria-hidden className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 6h18v12H3zM3 7l9 6 9-6" />
@@ -50,7 +52,7 @@ export function WishForm() {
           </span>
           <span className="min-w-0">
             <span className="block text-[15px] font-semibold text-text">Write an email</span>
-            <span className="block truncate font-mono text-[12px] text-muted">{BRAND.email}</span>
+            <MailText email={BRAND.email} className="block truncate font-mono text-[12px] text-muted" />
             <span className="block truncate text-[12px] text-muted">{`Subject: ${subject}`}</span>
           </span>
           <span className="ml-auto text-muted transition-transform group-hover:translate-x-0.5">→</span>
@@ -63,13 +65,13 @@ export function WishForm() {
           </span>
           <span className="min-w-0">
             <span className="block text-[15px] font-semibold text-text">Message us in Telegram</span>
-            <span className="block truncate font-mono text-[12px] text-muted">t.me/corbelfinance</span>
+            <span className="block truncate font-mono text-[12px] text-muted">t.me/CorbelChannel</span>
             <span className="block truncate text-[12px] text-muted">{`Start with “${opt.label}”`}</span>
           </span>
           <span className="ml-auto text-muted transition-transform group-hover:translate-x-0.5">↗</span>
         </a>
       </div>
-      <p className="relative mt-5 text-[12px] text-muted">A person on the team reads every message. Our only Telegram is t.me/corbelfinance; anyone else claiming to be us is not.</p>
+      <p className="relative mt-5 text-[12px] text-muted">A person on the team reads every message. Our only Telegram is t.me/CorbelChannel and t.me/corbelchat; anyone else claiming to be us is not.</p>
     </div>
   );
 }

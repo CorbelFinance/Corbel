@@ -32,7 +32,8 @@ export function SystemStatus() {
         PROBES.map(async (pr) => {
           const t = performance.now();
           try {
-            const r = await fetch(pr.path, { cache: "no-store" });
+            // a health probe is the page's own read: auto=1, never points
+            const r = await fetch(`${pr.path}${pr.path.includes("?") ? "&" : "?"}auto=1`, { cache: "no-store" });
             const ms = Math.round(performance.now() - t);
             const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
             let detail = "";

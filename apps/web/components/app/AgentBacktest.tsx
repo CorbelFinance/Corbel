@@ -43,7 +43,7 @@ export function AgentBacktest({ tokens }: { tokens: Opt[] }) {
     setBusy(true);
     setErr(null);
     try {
-      const j = (await (await fetch(`/api/market?token=${t}`)).json()) as { trades?: { t: number; price: number; side: string }[]; error?: string };
+      const j = (await (await fetch(`/api/market?token=${t}&auto=1`)).json()) as { trades?: { t: number; price: number; side: string }[]; error?: string };
       if (!j.trades?.length) throw new Error(j.error ?? "No swaps found for this token in the last day.");
       setRes({ ...backtest(j.trades, rule), symbol: tokens.find((o) => o.token.toLowerCase() === t.toLowerCase())?.symbol ?? `${t.slice(0, 6)}…` });
     } catch (e) {

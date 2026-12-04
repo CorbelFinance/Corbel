@@ -19,7 +19,7 @@ export function AgentsShowcase() {
   const [log, setLog] = useState<Log | null>(null);
   useEffect(() => {
     let off = false;
-    fetch("/api/mandate?log")
+    fetch("/api/mandate?log&auto=1")
       .then((r) => (r.ok ? (r.json() as Promise<Log>) : null))
       .then((j) => !off && j && setLog(j))
       .catch(() => undefined);

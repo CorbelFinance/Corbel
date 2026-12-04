@@ -22,7 +22,8 @@ const noStore = { "cache-control": "no-store" };
 export async function GET(req: Request) {
   const a = parseAddress((new URL(req.url).searchParams.get("a") ?? "").trim());
   if (!a) return Response.json({ error: "Paste an address (0x…)." }, { status: 400 });
-  const key = a.toLowerCase();
+  const ely = (await import("@/lib/net")).netOf(req) === "elysium";
+  const key = `${ely ? "ely:" : ""}${a.toLowerCase()}`;
   const hit = box.cache.get(key);
   if (hit && Date.now() - hit.at < TTL) return (award(req, "report"), Response.json(hit.body, { headers: noStore }));
   const run = box.runs.get(key);
@@ -35,17 +36,30 @@ export async function GET(req: Request) {
   if ("blocked" in g) return g.blocked;
   try {
     if ([...box.runs.values()].filter((r) => !r.error).length >= MAX_RUNS) return Response.json({ error: "Three reports are being read right now. Try again in a few minutes." }, { status: 429 });
-    const client = getClient(process.env.RPC_URL);
+    const client = ely ? (await import("@/lib/elysium")).elyClient() : getClient(process.env.RPC_URL);
     if (!client) return Response.json({ error: "Chain reads are paused." }, { status: 503 });
     const me: Run = { step: "Starting", error: null };
     box.runs.set(key, me);
     // the heaviest read on the site: it waits behind every visitor's request, never in front of one
     void asBackground(async () => {
-      const bps = await blocksPerSecond();
-      const body = await readWalletReport(client, a, { tokens: allTokens, pools: poolSides }, { recentBlocks: BigInt(Math.round(bps * 86_400)), onStep: (s) => (me.step = s) });
+      let body;
+      if (ely) {
+        // Elysium: its traded tokens, its v4 pools from the launch index, HYPE priced by the USDC/WHYPE pool
+        const [{ elyTokens }, { elyPoolsByIds, elyIndex }, { elyReportChain }, { elyBps }] = await Promise.all([import("@/lib/elysium"), import("@/lib/elysiumIndex"), import("@/lib/elysiumReport"), import("@/lib/elyAdapt")]);
+        const rows = (await elyTokens()).rows;
+        await elyIndex(5_000);
+        const bps = (await elyBps()).bps;
+        body = await readWalletReport(client, a, { tokens: () => rows.map((r) => ({ address: r.address, firstBlock: null })), pools: elyPoolsByIds }, { recentBlocks: BigInt(Math.round(bps * 86_400)), onStep: (s) => (me.step = s), chain: elyReportChain() });
+        body = { ...body, chain: "elysium" };
+      } else {
+        const bps = await blocksPerSecond();
+        body = await readWalletReport(client, a, { tokens: allTokens, pools: poolSides }, { recentBlocks: BigInt(Math.round(bps * 86_400)), onStep: (s) => (me.step = s) });
+      }
       if (box.cache.size > 50) box.cache.delete(box.cache.keys().next().value!);
       box.cache.set(key, { at: Date.now(), body: { ...body, at: Date.now() } });
       box.runs.delete(key);
+      // every Robinhood Chain report joins the public Paper hands board, worked out here from the report itself
+      if (!ely) void import("@/lib/paperBoard").then((m) => m.scorePaperHands(a, ((body as { rows?: { kind: string; token: string; symbol: string; amount: number; usd: number | null }[] }).rows ?? []))).catch(() => undefined);
     }).catch((e: unknown) => {
       console.error("[api/walletreport]", redact(e));
       me.error = "The chain did not answer. Try again in a minute.";

@@ -3,8 +3,11 @@
 const F = (globalThis.__gpuFake ??= { machines: new Map(), stopped: [], price: 0.59, seq: 0, notebookUp: false, failCreate: null, hold: null });
 
 export default {
-  async create({ gpu, name, image }) {
+  async create({ gpu, name, image, cloud, model, app }) {
     if (!gpu || !image) throw new Error("bad request");
+    F.lastCreate = { gpu, cloud, model, app };
+    // the test can make given cards have nothing free
+    if (F.full?.includes(gpu)) throw new Error("no capacity");
     // the test can make the provider create the machine and then lose the answer
     if (F.failCreate === "lost-answer") {
       const id = `m${++F.seq}`;

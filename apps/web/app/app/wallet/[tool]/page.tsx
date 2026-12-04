@@ -1,6 +1,5 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
-import { WhatCanGoWrong } from "@corbel/ui";
+import { WalletDesk } from "@/components/app/wallet/WalletDesk";
 import { Approvals } from "@/components/app/Approvals";
 import { Exposure } from "@/components/app/Exposure";
 import { PaperBook } from "@/components/app/PaperBook";
@@ -10,10 +9,12 @@ import { WalletReport } from "@/components/app/WalletReport";
 import { WalletXray } from "@/components/app/WalletXray";
 import { TxPreview } from "@/components/app/TxPreview";
 import { LinkedMap } from "@/components/app/LinkedMap";
+import { MyFeed } from "@/components/app/MyFeed";
 import { HELD } from "@corbel/config";
 
 /** Wallet tools: one address read the ways other people read it, before you act on it. */
 const ALL_TOOLS = [
+  { id: "feed", label: "My feed", line: "Everything that happens to what you hold" },
   { id: "approvals", label: "Approvals", line: "Who can move your tokens" },
   { id: "xray", label: "X-ray", line: "What a sale really pays" },
   { id: "preview", label: "Before you sign", line: "What a transaction moves" },
@@ -27,8 +28,6 @@ const ALL_TOOLS = [
 // tools held back from the public site (config HELD) are neither listed nor served
 const TOOLS = ALL_TOOLS.filter((t) => !(t.id === "xray" && HELD.xray) && !(t.id === "preview" && HELD.preview));
 type Id = (typeof ALL_TOOLS)[number]["id"];
-
-const RISKS = ["Anything on chain is public for good. These tools show it, they cannot hide it.", "Spot values come from pools and can be far from what a sale pays.", "A paper result says nothing about a real one: real trades move first."];
 
 export const dynamicParams = false;
 export function generateStaticParams() {
@@ -45,22 +44,8 @@ export default async function WalletTool({ params }: { params: Promise<{ tool: s
   const t = TOOLS.find((x) => x.id === tool);
   if (!t) notFound();
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-4 border-b border-line pb-4">
-        <span className="text-[14px] font-semibold text-text">Wallet</span>
-        <span className="text-[14px] text-muted">Read any address the way others do.</span>
-        <nav aria-label="Wallet tools" className="ml-auto flex flex-wrap gap-1 rounded-2xl border border-[#242424] bg-[#101010] p-1 xl:hidden">
-          {TOOLS.map((x) => (
-            <Link key={x.id} href={`/app/wallet/${x.id}`} aria-current={x.id === t.id ? "page" : undefined} className={x.id === t.id ? "rounded-xl bg-[#202020] px-3 py-1.5" : "rounded-xl px-3 py-1.5 hover:bg-[#161616]"}>
-              <span className="block text-[13px] text-text">{x.label}</span>
-              <span className="block text-[12px] text-muted">{x.line}</span>
-            </Link>
-          ))}
-        </nav>
-      </div>
-      <h1 className="sr-only">{t.label}</h1>
-      <div className="mt-4">{(({ approvals: <Approvals />, xray: <WalletXray />, preview: <TxPreview />, report: <WalletReport />, exposure: <Exposure />, stress: <StressTest />, paper: <PaperBook />, share: <ShareLink />, linked: <LinkedMap /> }) as Record<Id, React.ReactNode>)[t.id]}</div>
-      <WhatCanGoWrong items={RISKS} />
-    </>
+    <WalletDesk tool={t.id} tools={TOOLS} title={`Wallet · ${t.label}`}>
+      {(({ approvals: <Approvals />, xray: <WalletXray />, preview: <TxPreview />, report: <WalletReport />, exposure: <Exposure />, stress: <StressTest />, paper: <PaperBook />, share: <ShareLink />, linked: <LinkedMap />, feed: <MyFeed /> }) as Record<Id, React.ReactNode>)[t.id]}
+    </WalletDesk>
   );
 }

@@ -15,7 +15,7 @@ import { EarnDeposit } from "./EarnDeposit";
 import { Verdict } from "./kit";
 
 type Days = { n: number; paid: number; curve: number[]; avgApr: number; feesBack: number | null; steadiness: number; total: number };
-type Row = { token: string; symbol: string; pair: string; base: string; liquidity: number; volume: number; fees: number; apr: number | null; swaps: number; days: Days | null; covered: number; doubt?: string | null };
+type Row = { token: string; symbol: string; pair: string; base: string; liquidity: number; volume: number; fees: number; apr: number | null; swaps: number; days: Days | null; covered: number; kind?: "v2" | "v3" | "v4"; feeRate?: number | null; doubt?: string | null };
 const SORTS = [
   { id: "apr", label: "Highest APR" },
   { id: "steady", label: "Steadiest" },
@@ -28,6 +28,15 @@ const baseSym = (b: string) => (b.toUpperCase() === "USDG" || b.toLowerCase() ==
 /** A headline over the day-by-day record needs at least this many days: one day of fees says nothing about a month. */
 const MIN_DAYS = 3;
 const SCAN = "https://robinhoodchain.blockscout.com/address/";
+/** a V2 pair's fee, in percent */
+const V2_FEE_PCT = 0.3;
+/** "Uniswap V2 · 0.3% fee", or the v4 pool's own fee ("set per swap" when a hook sets it) */
+const venue = (r: { kind?: "v2" | "v3" | "v4"; feeRate?: number | null }) =>
+  r.kind === "v4" || r.kind === "v3"
+    ? `Uniswap ${r.kind === "v4" ? "v4" : "V3"} · ${r.feeRate == null ? "fee set per swap" : `${+(r.feeRate * 100).toFixed(2)}% fee`}`
+    : `Uniswap V2 · ${V2_FEE_PCT}% fee`;
+/** the explorer page: a V2 pair is an address; a v4 pool lives in the pool manager, so its token's page */
+const scanOf = (r: { kind?: "v2" | "v3" | "v4"; pair: string; token: string }) => SCAN + (r.kind === "v4" ? r.token : r.pair);
 
 function Curve({ v, w = 140, h = 34, strong }: { v: number[]; w?: number; h?: number; strong?: boolean }) {
   if (v.length < 2) return <span className="font-mono text-[13px] text-muted">{v.length === 1 ? "1 day so far" : "no full day yet"}</span>;
@@ -171,7 +180,8 @@ export function EarnGrid() {
         .then((j: { rows?: Row[]; at?: number } | null) => !off && j?.rows && (setRows(j.rows), setReadAt(j.at ?? null)))
         .catch(() => undefined);
     void load();
-    const t = setInterval(load, 60_000);
+    // a ready snapshot on the server: every ten seconds costs nothing and keeps the table current
+    const t = setInterval(load, 10_000);
     return () => {
       off = true;
       clearInterval(t);
@@ -325,7 +335,7 @@ export function EarnGrid() {
                 <TokenAvatar address={sel.token} symbol={sel.symbol} size={34} />
                 <span>
                   <span className="block font-mono text-[15px] text-text">{`${sel.symbol}/${baseSym(sel.base)}`}</span>
-                  <span className="block text-[13px] text-muted">{`Uniswap V2 · 0.3% fee · ${usd(sel.liquidity)} deep`}</span>
+                  <span className="block text-[13px] text-muted">{`${venue(sel)} · ${usd(sel.liquidity)} deep`}</span>
                 </span>
               </header>
               <div className="px-5 py-4">
@@ -359,7 +369,11 @@ export function EarnGrid() {
                   ))}
                 </dl>
                 <div className="mt-4">
-                  <EarnDeposit key={sel.pair} pair={sel.pair} token={sel.token} symbol={sel.symbol} base={sel.base} apr={sel.days?.avgApr ?? sel.apr ?? 0} />
+                  {sel.kind === "v4" || sel.kind === "v3" ? (
+                    <p className="rounded-xl border border-line px-3 py-2.5 text-[13px] leading-relaxed text-muted">A concentrated pool: liquidity goes in a price range you choose, on the pool&apos;s venue. The numbers here are for the whole pool; a narrow range earns more than this and loses more on a price move.</p>
+                  ) : (
+                    <EarnDeposit key={sel.pair} pair={sel.pair} token={sel.token} symbol={sel.symbol} base={sel.base} apr={sel.days?.avgApr ?? sel.apr ?? 0} />
+                  )}
                 </div>
                 {recorded < 30 && <p className="mt-3 text-[13px] text-muted">{`${recorded} of 30 days recorded so far; the rest fills in within the hour.`}</p>}
                 <div className="mt-4 flex gap-2">
@@ -369,8 +383,8 @@ export function EarnGrid() {
                   <Link href={`/app/trade/terminal?token=${sel.token}`} className="flex-1 rounded-xl border border-line py-2.5 text-center text-[14px] text-text hover:border-ui/60">
                     Chart
                   </Link>
-                  <a href={`${SCAN}${sel.pair}`} target="_blank" rel="noreferrer" className="flex-1 rounded-xl border border-line py-2.5 text-center text-[14px] text-text hover:border-ui/60">
-                    Pool ↗
+                  <a href={scanOf(sel)} target="_blank" rel="noreferrer" className="flex-1 rounded-xl border border-line py-2.5 text-center text-[14px] text-text hover:border-ui/60">
+                    {sel.kind === "v4" ? "Token ↗" : "Pool ↗"}
                   </a>
 
                 </div>

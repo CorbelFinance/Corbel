@@ -25,7 +25,9 @@ export function HolderVote() {
       .then(setV)
       .catch(() => undefined);
   }, [linked?.address]);
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
   if (!v) return null;
 
   async function vote() {

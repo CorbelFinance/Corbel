@@ -1,6 +1,16 @@
 import { cx } from "@corbel/ui";
 import { DOCS, GROUPS, type Doc } from "./pages";
 import { Toc } from "./Chrome";
+import { areaOfGroup, toneOf } from "./areas";
+
+/** The pages of one area in sidebar order: numbers run 01, 02, 03 inside the area. */
+const areaDocs = (slug: string) => {
+  const area = areaOfGroup(DOCS.find((d) => d.slug === slug)?.group ?? "Start");
+  return GROUPS.filter((g) => area.groups.includes(g)).flatMap((g) => DOCS.filter((d) => d.group === g));
+};
+const num = (n: number) => String(n).padStart(2, "0");
+import { DocsTabs } from "./Tabs";
+import { Providers } from "@/components/compute/Providers";
 
 /** Where each page's subject runs live in the app. Pages without one show no card. */
 const TRY: Record<string, { href: string; label: string; text: string }> = {
@@ -14,18 +24,14 @@ const TRY: Record<string, { href: string; label: string; text: string }> = {
 };
 
 
-const hex = (s: string) =>
-  [...new TextEncoder().encode(s)]
-    .slice(0, 26)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join(" ");
-
 function Sidebar({ slug }: { slug: string }) {
+  // only the current area: its own groups, not every docs page at once
+  const area = areaOfGroup(DOCS.find((d) => d.slug === slug)?.group ?? "Start");
   return (
     <nav aria-label="Docs" className="text-sm">
-      {GROUPS.map((g) => (
+      {GROUPS.filter((g) => area.groups.includes(g)).map((g) => (
         <div key={g} className="mb-7">
-          <p className="mb-2 px-3 font-mono text-[12px] uppercase tracking-[0.14em] text-muted">{g}</p>
+          <p className="mb-1.5 px-3 text-[12px] font-semibold uppercase tracking-[0.06em] text-muted">{g}</p>
           <ul>
             {DOCS.filter((d) => d.group === g).map((d) => {
               const on = d.slug === slug;
@@ -40,7 +46,6 @@ function Sidebar({ slug }: { slug: string }) {
                     )}
                   >
                     {on && <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-leaf shadow-[0_0_8px_var(--leaf)]" />}
-                    <span className={cx("w-9 shrink-0 font-mono text-[12px]", on ? "text-leaf" : "text-muted")}>{d.code.slice(2)}</span>
                     <span className="truncate">{d.title}</span>
                   </a>
                 </li>
@@ -54,10 +59,12 @@ function Sidebar({ slug }: { slug: string }) {
 }
 
 export function DocsShell({ doc }: { doc: Doc }) {
-  const i = DOCS.findIndex((d) => d.slug === doc.slug);
-  const prev = DOCS[i - 1];
-  const next = DOCS[i + 1];
-  const t = TRY[doc.slug];
+  const list = areaDocs(doc.slug);
+  const i = list.findIndex((d) => d.slug === doc.slug);
+  const prev = list[i - 1];
+  const next = list[i + 1];
+  const here = num(i + 1);
+  const t = TRY[doc.slug] ?? doc.open;
   return (
     <div className="mx-auto max-w-page px-4 pt-16 sm:px-6 lg:px-10 xl:px-14">
       {/* docs bar: where you are, the app */}
@@ -77,11 +84,12 @@ export function DocsShell({ doc }: { doc: Doc }) {
             Open app →
           </a>
         </div>
+        <DocsTabs active={areaOfGroup(doc.group).id} />
       </div>
 
       <div className="grid gap-x-12 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[14rem_minmax(0,1fr)_13rem]">
         <aside className="hidden lg:block">
-          <div className="sticky top-32 max-h-[calc(100vh/var(--vz)-9rem)] overflow-y-auto py-10 pr-2">
+          <div className="sticky top-44 max-h-[calc(100vh/var(--vz)-12rem)] overflow-y-auto py-10 pr-2">
             <Sidebar slug={doc.slug} />
           </div>
         </aside>
@@ -90,7 +98,7 @@ export function DocsShell({ doc }: { doc: Doc }) {
           <details className="mb-8 border border-line lg:hidden">
             <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 font-mono text-[12px] uppercase tracking-[0.1em] text-muted [&::-webkit-details-marker]:hidden">
               <span>
-                <span className="text-leaf">{doc.code}</span> · {doc.title}
+                <span className="text-leaf">{here}</span> · {doc.title}
               </span>
               <span aria-hidden>▾</span>
             </summary>
@@ -100,55 +108,46 @@ export function DocsShell({ doc }: { doc: Doc }) {
           </details>
 
           <header>
-            <p className="flex items-center gap-3 font-mono text-[12px] uppercase tracking-[0.14em] text-muted">
-              <span aria-hidden className="inline-block h-[5px] w-[5px] bg-leaf shadow-[0_0_6px_var(--leaf)]" />
-              <span className="text-leaf">[{doc.code}]</span>
-              <span>{doc.group}</span>
+            <p className="text-[13px] text-muted">
+              <span style={{ color: toneOf(areaOfGroup(doc.group).icon) }}>{areaOfGroup(doc.group).name}</span> · <span className="text-text">{doc.group}</span>
             </p>
-            <h1 className="mt-5 font-display text-5xl leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">{doc.title}</h1>
-            <p className="mt-6 max-w-[40rem] text-xl leading-relaxed text-muted">{doc.lede}</p>
-            <p aria-hidden className="mt-8 overflow-hidden whitespace-nowrap font-mono text-[12px] tracking-[0.2em] text-muted [mask-image:linear-gradient(90deg,#000,transparent_70%)]">
-              {hex(doc.lede)}
-            </p>
+            <h1 className="mt-3 text-4xl font-semibold leading-[1.1] tracking-tight sm:text-5xl">{doc.title}</h1>
+            <p className="mt-4 max-w-[42rem] text-lg leading-relaxed text-muted">{doc.lede}</p>
+            {doc.slug.startsWith("tool-ai-") && <Providers className="mt-5" />}
           </header>
 
           {doc.body()}
 
-          <nav aria-label="Pages" className="mt-24 grid gap-px border border-line bg-line sm:grid-cols-2">
+          <nav aria-label="Pages" className="mt-20 grid gap-3 sm:grid-cols-2">
             {prev ? (
-              <a href={`/docs/${prev.slug}`} className="group bg-bg p-5 transition-colors hover:bg-surface">
-                <span className="font-mono text-[12px] uppercase tracking-[0.12em] text-muted">← Previous · {prev.code}</span>
-                <span className="mt-2 block font-display text-2xl tracking-tight">{prev.title}</span>
+              <a href={`/docs/${prev.slug}`} className="group rounded-xl border border-line p-4 transition-colors hover:border-leaf/50">
+                <span className="text-[13px] text-muted">← Previous</span>
+                <span className="mt-1 block text-lg font-semibold">{prev.title}</span>
               </a>
             ) : (
-              <span className="hidden bg-bg sm:block" />
+              <span className="hidden sm:block" />
             )}
             {next ? (
-              <a href={`/docs/${next.slug}`} className="group bg-bg p-5 text-left transition-colors hover:bg-surface sm:text-right">
-                <span className="font-mono text-[12px] uppercase tracking-[0.12em] text-muted">Next · {next.code} →</span>
-                <span className="mt-2 block font-display text-2xl tracking-tight">{next.title}</span>
+              <a href={`/docs/${next.slug}`} className="group rounded-xl border border-line p-4 text-left transition-colors hover:border-leaf/50 sm:text-right">
+                <span className="text-[13px] text-muted">Next →</span>
+                <span className="mt-1 block text-lg font-semibold">{next.title}</span>
               </a>
             ) : (
-              <span className="bg-bg" />
+              <span />
             )}
           </nav>
         </article>
 
         <aside className="hidden xl:block">
-          <div className="sticky top-32 space-y-10 py-14">
+          <div className="sticky top-44 space-y-10 py-10">
             <Toc slug={doc.slug} />
             {t && (
-              <a href={t.href} className="inst group block p-4 transition-colors hover:border-leaf/50">
-                <span aria-hidden className="inst-sq tl" />
-                <span aria-hidden className="inst-sq tr" />
-                <span aria-hidden className="inst-sq bl" />
-                <span aria-hidden className="inst-sq br" />
-                <span className="flex items-center gap-2 font-mono text-[12px] uppercase tracking-[0.12em] text-leaf">
-                  <span aria-hidden className="led" data-live="true" />
-                  Try it live
+              <a href={t.href} className="group block rounded-xl border border-line p-4 transition-colors hover:border-leaf/50">
+                <span className="text-[13px] text-muted">Try it live</span>
+                <span className="mt-1 flex items-center justify-between font-semibold text-text">
+                  {t.label}
+                  <span aria-hidden className="text-leaf transition-transform group-hover:translate-x-0.5">→</span>
                 </span>
-                <span className="mt-3 block font-display text-xl tracking-tight">{t.label}</span>
-                <span className="mt-1 block text-[0.8125rem] leading-snug text-muted">{t.text}</span>
               </a>
             )}
           </div>

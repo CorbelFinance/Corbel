@@ -8,15 +8,15 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { cx } from "@corbel/ui";
 
-type Ev = { id: number; token: string; symbol: string; kind: "check" | "liquidity" | "ticker" | "drain"; text: string; at: number };
+type Ev = { id: number; token: string; symbol: string; kind: "check" | "liquidity" | "ticker" | "drain" | "creator" | "whale" | "pool" | "curve" | "loan"; text: string; at: number };
 type Feed = { events: Ev[]; checkedAt: number | null; watching: number; everyMin: number; error?: string };
-const KIND: Record<Ev["kind"], [string, string]> = { check: ["Check", "text-flesh"], liquidity: ["Liquidity", "text-flesh"], ticker: ["Lookalike", "text-amber"], drain: ["Funds left", "text-flesh"] };
+const KIND: Record<Ev["kind"], [string, string]> = { check: ["Check", "text-flesh"], liquidity: ["Liquidity", "text-flesh"], ticker: ["Lookalike", "text-amber"], drain: ["Funds left", "text-flesh"], creator: ["Creator", "text-flesh"], whale: ["Big swap", "text-leaf"], pool: ["Liquidity out", "text-flesh"], curve: ["Curve", "text-amber"], loan: ["Loan", "text-flesh"] };
 const when = (t: number) => new Date(t).toISOString().slice(5, 16).replace("T", " ");
 
 type Tg = { on: boolean; bot: string | null; linked: boolean; holder: boolean; alerts: number | null };
 
 /** The Telegram row: link this wallet's chat with a one-time link, or unlink it. */
-function TelegramRow() {
+export function TelegramRow() {
   const [t, setT] = useState<Tg | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const load = () => fetch("/api/account/telegram", { cache: "no-store" }).then((r) => r.json() as Promise<Tg>).then(setT).catch(() => undefined);
@@ -61,7 +61,7 @@ function TelegramRow() {
 type Hook = { url: string; fails: number; last: number | null; status: number | null } | null;
 
 /** The webhook row: one https URL that gets a signed POST for every alert. */
-function WebhookRow() {
+export function WebhookRow() {
   const [h, setH] = useState<Hook | undefined>(undefined);
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState<string | null>(null);
@@ -72,6 +72,7 @@ function WebhookRow() {
   if (h === undefined) return null;
   async function save() {
     setErr(null);
+    if (!/^https:\/\/\S+$/.test(url.trim())) return setErr("Paste an https:// address for the webhook first.");
     const r = await fetch("/api/account/webhook", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) });
     const j = (await r.json()) as { secret?: string; hook?: Hook; error?: string };
     if (!r.ok) return setErr(j.error ?? "No answer.");
@@ -109,7 +110,7 @@ function WebhookRow() {
 type Rd = { on: boolean; eligible: boolean; delayMin: number | null; telegram: boolean; recent: { at: number; text: string }[]; error?: string };
 
 /** New pools as a digest every 10 minutes, higher tiers first (lib/radarAlerts). */
-function RadarRow() {
+export function RadarRow() {
   const [r, setR] = useState<Rd | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const load = () => fetch("/api/account/radar", { cache: "no-store" }).then((x) => x.json() as Promise<Rd>).then(setR).catch(() => undefined);
@@ -177,7 +178,7 @@ export function WatchAlerts() {
               <span className="min-w-0 text-text">
                 <b className="font-mono font-normal">{e.symbol}</b> · {e.text}
               </span>
-              <Link href={e.kind === "drain" ? `/app/portfolio?address=${e.token}` : `/app/trust/check?q=${e.token}`} className="font-mono text-[12px] text-ui underline decoration-ui/30 underline-offset-4">
+              <Link href={e.kind === "loan" ? "/app/stocks/loan" : e.kind === "drain" ? `/app/portfolio?address=${e.token}` : `/app/trust/check?q=${e.token}`} className="font-mono text-[12px] text-ui underline decoration-ui/30 underline-offset-4">
                 Check →
               </Link>
             </li>

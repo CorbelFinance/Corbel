@@ -87,6 +87,22 @@ export function SellReplay() {
               <>
                 <p className="mt-3 font-mono text-[22px] leading-tight text-flesh sm:text-[26px]">{last.error === "no reason" ? "Stopped without a reason" : last.error}</p>
                 <p className="mt-2 max-w-2xl text-[15px] leading-relaxed text-text">{last.explain}</p>
+                {/* roadmap "Why a sell failed": the replay handed to the AI, which explains it and what to try next */}
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new CustomEvent("corbel:ask", {
+                        detail: {
+                          q: `A sell failed on Robinhood Chain: transaction ${q.trim()}. Corbel replayed it: it was stopped by ${f.stoppedBy ? `${f.stoppedBy.contract}${f.stoppedBy.name ? ` (${f.stoppedBy.name})` : ""}` : "a contract"} with the reason "${last.error}". ${last.explain ?? ""} In plain words: why did it fail, and what should I try next?`,
+                        },
+                      }),
+                    )
+                  }
+                  className="mt-3 inline-flex items-center gap-2 rounded-lg border border-leaf/50 px-3 py-1.5 text-[13px] text-leaf transition-colors hover:bg-leaf/10"
+                >
+                  Ask AI why, and what to try next
+                </button>
                 {f.replayedOn === "now" && <p className="mt-2 max-w-2xl text-[13px] leading-relaxed text-[#ffb27a]">Read on the state now, not at the moment it failed: the reason then may have been different.</p>}
               </>
             ) : f.outOfGas && last ? (
@@ -103,6 +119,15 @@ export function SellReplay() {
                     : "On the state now this call succeeds: what stopped it then has changed since. The sell is not blocked now."}
                 </p>
               </>
+            )}
+            {/* roadmap "A retry, ready": the same sell, read from the failed transaction, opened on a fresh route */}
+            {f.sale && (
+              <a
+                href={`/app/trade/quote?from=${f.sale.token}&to=USDG&amount=${encodeURIComponent(f.sale.amount)}`}
+                className="mt-3 inline-flex items-center gap-2 rounded-lg bg-leaf px-3 py-1.5 text-[13px] font-medium text-[#07130c] hover:opacity-90"
+              >
+                {`Sell ${f.sale.amount} ${f.sale.symbol ?? "tokens"} again on a fresh route`}
+              </a>
             )}
           </div>
 

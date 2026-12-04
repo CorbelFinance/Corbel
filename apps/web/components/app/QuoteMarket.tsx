@@ -9,7 +9,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { cx } from "@corbel/ui";
-import { Candles, toBars, type Tick } from "./Candles";
+import { toBars, type Tick } from "./Candles";
+import { Chart } from "./Chart";
 import { fmtNum, short } from "./kit";
 import { score, type Check, type HoldersIn, type MarketIn } from "./score";
 import { TokenAvatar } from "./TokenAvatar";
@@ -48,23 +49,30 @@ export function subjectOf(q: QuoteLike) {
 /** One line over the tabs: what the best route pays and how far the others fall behind. */
 export function QuoteSummary({ q }: { q: QuoteLike }) {
   const outs = q.routes.filter((r) => r.ok && r.amountOut).map((r) => units(r.amountOut!, q.to.decimals));
-  const best = outs.length ? Math.max(...outs) : null, worst = outs.length ? Math.min(...outs) : null;
+  const best = outs.length ? Math.max(...outs) : null;
   const pools = new Set(q.routes.flatMap((r) => r.hops.map((h) => h.pool))).size;
-  const gap = best !== null && worst !== null && best > worst ? best / worst - 1 : 0;
+  // against the next route that pays something real (a dust pool paying 0.000001 made "+6857433640925578240%")
+  const real = best === null ? [] : outs.filter((x) => x >= best * 0.01).sort((a, b) => b - a);
+  const next = real.length > 1 ? real[1]! : null;
+  const gap = best !== null && next !== null && best > next ? best / next - 1 : 0;
   const thin = q.impact != null && q.impact > 0.05;
   return (
     <div className={cx("border-b border-line px-4 py-4", thin ? "bg-flesh/[0.06]" : "bg-leaf/[0.04]")}>
-      <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-end sm:gap-x-6">
         <p className="min-w-0 flex-1 text-[16px] leading-snug text-text">
           {best === null
             ? "No route fills this trade at the latest block."
-            : outs.length > 1 && gap > 0.0005
-              ? `The best of ${outs.length} routes pays ${pct(gap)} more than the worst that fills.`
-              : `${outs.length} ${outs.length === 1 ? "route fills" : "routes fill"} this trade at the same price.`}
+            : next !== null && gap > 0.0005
+              ? gap >= 1
+                ? `The best of ${outs.length} routes pays ${(gap + 1).toFixed(1)}× what the next best pays.`
+                : `The best of ${outs.length} routes pays ${pct(gap)} more than the next best.`
+              : outs.length > 1 && next === null
+                ? `One pool carries this trade: the other ${outs.length - 1} pay almost nothing.`
+                : `${outs.length} ${outs.length === 1 ? "route fills" : "routes fill"} this trade at the same price.`}
           {thin && <span className="text-flesh">{` The pool is thin: ${pct(q.impact!)} price impact.`}</span>}
         </p>
         {best !== null && (
-          <p className="text-right">
+          <p className="sm:text-right">
             <span className="block font-display text-[34px] leading-none tabular-nums text-text">{fmtNum(best)}</span>
             <span className="text-[13px] text-muted">{`${q.to.symbol} on the best route`}</span>
           </p>
@@ -79,7 +87,7 @@ export function QuoteSummary({ q }: { q: QuoteLike }) {
         </span>
         {q.impact != null && (
           <span>
-            <span className="text-muted">Price impact</span> <span className={thin ? "text-flesh" : "text-text"}>{pct(-q.impact)}</span>
+            <span className="text-muted">Price impact</span> <span className={thin ? "text-flesh" : "text-text"}>{Math.max(0, q.impact) < 0.0001 ? "< 0.01%" : `${(Math.max(0, q.impact) * 100).toFixed(2)}%`}</span>
           </span>
         )}
       </p>
@@ -161,7 +169,7 @@ function useMarket(token: string) {
   useEffect(() => {
     let off = false;
     void Promise.resolve().then(() => (setM(null), setErr(false)));
-    fetch(`/api/market?token=${token}&w=12`)
+    fetch(`/api/market?token=${token}&w=12&auto=1`)
       .then((r) => r.json())
       .then((j: Market & { error?: string; none?: boolean }) => !off && (j.error || j.none ? setErr(true) : setM(j)))
       .catch(() => !off && setErr(true));
@@ -193,7 +201,7 @@ export function PairChart({ token, symbol }: { token: string; symbol: string }) 
           Full chart and holders →
         </Link>
       </div>
-      <Candles bars={bars} mode="candles" unit="USD" height={340} />
+      <Chart bars={bars} mode="candles" unit="USD" height={340} />
     </div>
   );
 }
@@ -207,7 +215,7 @@ export function PairToken({ token, symbol }: { token: string; symbol: string }) 
   useEffect(() => {
     let off = false;
     void Promise.resolve().then(() => setChecks(null));
-    fetch(`/api/token?q=${token}`)
+    fetch(`/api/token?q=${token}&auto=1`)
       .then((r) => r.json())
       .then((j: { checks?: Check[]; holders?: HoldersIn | null; market?: MarketIn | null }) => !off && (setChecks(j.checks ?? []), setHolders(j.holders ?? null), setMarket(j.market ?? null)))
       .catch(() => !off && setChecks([]));

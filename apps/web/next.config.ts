@@ -7,7 +7,6 @@ import type { NextConfig } from "next";
 
 const securityHeaders = [
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "X-Frame-Options", value: "DENY" },
   { key: "Referrer-Policy", value: "no-referrer" },
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), interest-cohort=()" },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
@@ -30,6 +29,7 @@ const config: NextConfig = {
       { source: "/app/launch/:path*", destination: "/roadmap", permanent: false },
       { source: "/app/shield/:path*", destination: "/app/wallet/approvals", permanent: false },
       { source: "/app/agents/pay", destination: "/app/agents/x402", permanent: true },
+      { source: "/app/agents/crash-test", destination: "/app/agents/agent-run", permanent: true },
       { source: "/app/compute", destination: "/app/ai/chat", permanent: true },
       { source: "/app/compute/:path*", destination: "/app/ai/:path*", permanent: true },
     ];
@@ -37,10 +37,14 @@ const config: NextConfig = {
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },
+      // no page may be framed by another site, except the read-only widgets under /embed/ (proxy.ts says the same in CSP)
+      { source: "/:path((?!embed/).*)", headers: [{ key: "X-Frame-Options", value: "DENY" }] },
       // pages get their policy with a fresh nonce from proxy.ts; data answers never run scripts at all
       { source: "/api/(.*)", headers: [{ key: "Content-Security-Policy", value: "default-src 'none'; frame-ancestors 'none'" }] },
       // API answers are data, never pages: no caching by intermediaries unless a route says so
       { source: "/api/(.*)", headers: [{ key: "X-Robots-Tag", value: "noindex" }] },
+      // the same API answers from Robinhood Chain or Elysium by the network cookie: a cached answer belongs to one network
+      { source: "/api/(.*)", headers: [{ key: "Vary", value: "Cookie" }] },
       // the check badge is made to be shown on other sites: only this one route may be loaded cross-origin
       { source: "/api/badge", headers: [{ key: "Cross-Origin-Resource-Policy", value: "cross-origin" }] },
     ];

@@ -25,7 +25,7 @@ export function TokenAvatar({ address, symbol, size = 28, stock = false, classNa
     const src = `/api/logo?a=${address.toLowerCase()}&s=${encodeURIComponent(sym)}${stock ? "&stock=1" : ""}&v=3${tries ? `&r=${tries}` : ""}`;
     return (
       // eslint-disable-next-line @next/next/no-img-element -- served by our own API, sizes are tiny
-      <img src={src} alt="" width={size} height={size} loading="lazy" onError={() => (tries < 2 ? setTimeout(() => setTries((n) => n + 1), 1500 + tries * 3500) : setFailed(true))} className={cx("shrink-0 bg-[#181818] object-cover", shape, className)} style={{ width: size, height: size }} />
+      <img src={src} alt="" width={size} height={size} loading="lazy" onError={() => (tries < 4 ? setTimeout(() => setTries((n) => n + 1), [1500, 5000, 12000, 25000][tries]) : setFailed(true))} className={cx("shrink-0 bg-[#181818] object-cover", shape, className)} style={{ width: size, height: size }} />
     );
   }
   // no logo anywhere: a mark drawn from the address (a mirrored 5×5 pattern in the token's own hue), so every

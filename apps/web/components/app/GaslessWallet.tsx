@@ -9,6 +9,8 @@ import { useEffect, useState } from "react";
 import { decodeFunctionResult, encodeFunctionData, encodePacked, formatUnits, keccak256, parseUnits, type Hex } from "viem";
 import { call, niceError, ready, EXPLORER } from "./walletTx";
 import { useSession } from "./session";
+import { useNet } from "./useNet";
+import { GaslessWalletEly } from "./GaslessWalletEly";
 
 const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168" as Hex;
 const WETH = "0x0bd7d308f8e1639fab988df18a8011f41eacad73" as Hex;
@@ -17,7 +19,16 @@ const QUOTE = [{ type: "function", name: "getAmountsOut", stateMutability: "view
 const NONCES = [{ type: "function", name: "nonces", stateMutability: "view", inputs: [{ type: "address" }], outputs: [{ type: "uint256" }] }] as const;
 type Cfg = { mode: "live" | "off"; contract?: Hex; minFee?: string | null; relayer?: boolean; error?: string };
 
+/** The clock, read when the swap is signed (never during a render). */
+const nowMs = () => Date.now();
+const nowSec = () => Math.floor(nowMs() / 1000);
+
 export function GaslessWallet() {
+  // on Elysium: USDC in, native HYPE out, through CorbelGaslessV4 and its own relayer
+  return useNet() === "elysium" ? <GaslessWalletEly /> : <GaslessWalletRh />;
+}
+
+function GaslessWalletRh() {
   const auth = useSession();
   const [cfg, setCfg] = useState<Cfg | null>(null);
   const [amt, setAmt] = useState("5");
@@ -49,8 +60,8 @@ export function GaslessWallet() {
       const minOut = (q[1]! * 99n) / 100n;
       setQuote(q[1]!);
       const nonce = decodeFunctionResult({ abi: NONCES, functionName: "nonces", data: await call(p, USDG, encodeFunctionData({ abi: NONCES, functionName: "nonces", args: [me] })) }) as bigint;
-      const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
-      const intentNonce = BigInt(Date.now());
+      const deadline = BigInt(nowSec() + 600);
+      const intentNonce = BigInt(nowMs());
       const pathHash = keccak256(encodePacked(["address[]"], [path]));
       const intent = { owner: me, tokenIn: USDG, amountIn, pathHash, minOut, fee, deadline, nonce: intentNonce };
       const typed = (domain: object, types: object, primaryType: string, message: object) =>

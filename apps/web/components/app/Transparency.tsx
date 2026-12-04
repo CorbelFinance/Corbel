@@ -11,6 +11,7 @@ import { CONTRACTS } from "@corbel/config";
 import { cx } from "@corbel/ui";
 import { short } from "./kit";
 import { MANDATES, MANDATES_POOL, PREDICT, PREDICT_DEPLOY, PREDICT_V1 } from "@/lib/predict";
+import { VERDICTS, VERDICTS_READ } from "@/lib/verdicts";
 
 type Res = { block: string | null; predict: { address: string; usdg: number | null; codeBytes: number | null; markets: number | null }; safe: { address: string; owners: string[]; threshold: number | null; eth: number | null; usdg: number | null } };
 const SCAN = "https://robinhoodchain.blockscout.com";
@@ -74,7 +75,7 @@ export function Transparency() {
       <div className="grid gap-px overflow-hidden rounded-2xl border border-line bg-line sm:grid-cols-4">
         {(
           [
-            ["Live on mainnet", "3", "Predict, the mandate factory and the project Safe"],
+            ["Live on mainnet", "4", "Predict, the mandate factory, the verdict book and the project Safe"],
             ["Written and tested", String(designed.length), "deployed once each layer opens"],
             ["Tests passing", String(tests), "unit, fuzz and fork tests"],
             ["External audit", "none yet", "reviewed in-house; stake small"],
@@ -142,6 +143,26 @@ export function Transparency() {
                 <Row k="Owner replaces a bonded agent" v="bond back to the agent" href={`${SCAN}/tx/${MANDATES_POOL.revoked}`} />
                 <Row k="Owner can take the bond" v="no: only a broken rule moves it" />
               </div>
+            </div>
+          </div>
+          <div className="grid gap-x-10 gap-y-4 bg-[#0f0f0f] p-5 lg:grid-cols-2">
+            <div>
+            <p className="text-[16px] font-semibold text-text">CorbelVerdicts</p>
+            <p className="mt-1 text-[13px] text-muted">Token checks on chain. Corbel signs a check result (score, pass or fail, which checks failed, the block it was read at), anyone can post it, and any contract can read it with one call before it buys. A record signed by another key, changed in any field, or older than the one stored is refused.</p>
+            <div className="mt-4">
+              <Row k="Address" v={short(VERDICTS.address)} href={`${SCAN}/address/${VERDICTS.address}`} />
+              <Row k="Deployed in" v={`block ${VERDICTS.block.toLocaleString("en")}`} href={`${SCAN}/tx/${VERDICTS.tx}`} />
+              <Row k="Signing key" v={short(VERDICTS.signer)} href={`${SCAN}/address/${VERDICTS.signer}`} />
+              <Row k="Owner" v={short(VERDICTS.owner)} href={`${SCAN}/address/${VERDICTS.owner}`} />
+              <Row k="What the owner can do" v="change the signing key, hand over ownership in two steps" />
+              <Row k="Pause, upgrade, withdraw, edit a record" v="none in the code" />
+              <Row k="Source" v="verified, exact match" href={`${SCAN}/address/${VERDICTS.address}?tab=contract`} />
+            </div>
+            </div>
+            <div className="rounded-xl bg-[#0d0d0d] p-4">
+              <p className="text-[13px] text-text">Read it from a contract</p>
+              <pre className="mt-3 overflow-x-auto font-mono text-[12px] leading-relaxed text-[#c9d6cf]">{VERDICTS_READ}</pre>
+              <p className="mt-3 text-[12px] text-muted">result: 1 pass, 2 warn, 3 fail. fresh is false when there is no record, it is older than maxAge seconds, or it was signed by a key the contract no longer trusts.</p>
             </div>
           </div>
           <div className="grid gap-x-10 gap-y-4 bg-[#0f0f0f] p-5 lg:grid-cols-2">

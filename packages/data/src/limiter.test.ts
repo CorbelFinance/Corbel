@@ -175,3 +175,12 @@ describe("a caller that stopped waiting", () => {
     expect(Date.now() - t).toBeLessThan(2_000);
   });
 });
+
+describe("readCapped", () => {
+  it("reads a body under the cap and refuses one over it", async () => {
+    const { readCapped } = await import("./limiter.ts");
+    expect(await readCapped(new Response("x".repeat(100)), 200)).toBe("x".repeat(100));
+    expect(await readCapped(new Response("x".repeat(300)), 200)).toBeNull();
+    expect(await readCapped(new Response("abc", { headers: { "content-length": "999" } }), 200)).toBeNull();
+  });
+});

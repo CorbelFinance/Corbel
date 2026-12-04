@@ -50,6 +50,16 @@ interface IPoolManager {
     function take(address, address, uint256) external;
 }
 
+
+/// Uniswap V3 and its forks (Ramses, Kleos...): the pool pays out first, then calls back for what it is owed.
+interface IV3Pool {
+    function token0() external view returns (address);
+    function token1() external view returns (address);
+    function swap(address recipient, bool zeroForOne, int256 amountSpecified, uint160 sqrtPriceLimitX96, bytes calldata data)
+        external
+        returns (int256, int256);
+}
+
 contract TrustSim {
     /// Raised inside the v4 unlock callback: a plain revert would roll back the stage and the measurements.
     error Stop(uint8 stage, bytes reason, uint256[8] results);
@@ -282,6 +292,82 @@ contract TrustSim {
         P.take(cout, address(this), uint256(uint128(dOut)));
         uint256 got = _bal(cout) - b;
         return abi.encode(got, g - gasleft());
+    }
+
+
+    // ---------- Uniswap V3 and forks: pay in the callback, whatever the fork names it ----------
+
+    address internal v3pool;
+
+    /// Every V3-style swap callback (uniswapV3SwapCallback, ramsesV3SwapCallback, ...) has the same arguments:
+    /// (int256 amount0Delta, int256 amount1Delta, bytes data). Pay the positive side to the pool that called.
+    fallback() external payable {
+        require(msg.sender == v3pool && v3pool != address(0), "cb");
+        (int256 d0, int256 d1) = abi.decode(msg.data[4:68], (int256, int256));
+        if (d0 > 0) require(IERC20(IV3Pool(msg.sender).token0()).transfer(msg.sender, uint256(d0)), "pay0");
+        if (d1 > 0) require(IERC20(IV3Pool(msg.sender).token1()).transfer(msg.sender, uint256(d1)), "pay1");
+    }
+
+    /// V3: buy `token` with `amountIn` of `base` through `pool`, then sell everything back. A token that takes a tax
+    /// on transfer usually cannot be sold on a V3 pool at all: the sell then reverts, which is what a buyer would meet.
+    function simV3(address base, bool wrap, address pool, address token, uint256 amountIn)
+        external
+        returns (uint256[8] memory, uint8, bytes memory)
+    {
+        if (wrap) {
+            try IWETH(base).deposit{value: amountIn}() {} catch (bytes memory e) { return _fail(1, e); }
+        }
+        bool tokenIs0 = IV3Pool(pool).token0() == token;
+        bool buyZ = !tokenIs0; // paying base: base is token0 when the token is token1
+        v3pool = pool;
+        uint256 before = IERC20(token).balanceOf(address(this));
+        uint256 g = gasleft();
+        int256 o0;
+        int256 o1;
+        try IV3Pool(pool).swap(address(this), buyZ, int256(amountIn), buyZ ? MIN_SQRT : MAX_SQRT, "") returns (int256 x0, int256 x1) {
+            o0 = x0;
+            o1 = x1;
+        } catch (bytes memory e) { return _fail(2, e); }
+        r[6] = g - gasleft();
+        int256 owedTok = tokenIs0 ? o0 : o1;
+        r[0] = owedTok < 0 ? uint256(-owedTok) : 0;
+        uint256 got = IERC20(token).balanceOf(address(this)) - before;
+        r[1] = got;
+        if (got == 0) return _fail(2, "nothing received");
+
+        r[2] = got;
+        r[3] = got;
+        uint256 bBefore = IERC20(base).balanceOf(address(this));
+        g = gasleft();
+        try IV3Pool(pool).swap(address(this), !buyZ, int256(got), !buyZ ? MIN_SQRT : MAX_SQRT, "") returns (int256 y0, int256 y1) {
+            int256 owedBase = tokenIs0 ? y1 : y0;
+            r[4] = owedBase < 0 ? uint256(-owedBase) : 0;
+        } catch (bytes memory e) { return _fail(4, e); }
+        r[7] = g - gasleft();
+        r[5] = IERC20(base).balanceOf(address(this)) - bBefore;
+        v3pool = address(0);
+        return (r, 0, "");
+    }
+
+    /// V3 exact-in quote: what actually reaches this contract for `amountIn` of `tokenIn`.
+    function quoteV3(address pool, address tokenIn, uint256 amountIn, bool wrap)
+        external
+        returns (uint256 out, uint256 gasUsed, uint8 st, bytes memory why)
+    {
+        if (wrap) {
+            try IWETH(tokenIn).deposit{value: amountIn}() {} catch (bytes memory e) { return (0, 0, 1, e); }
+        }
+        address t0 = IV3Pool(pool).token0();
+        bool z = t0 == tokenIn;
+        address tokenOut = z ? IV3Pool(pool).token1() : t0;
+        v3pool = pool;
+        uint256 before = IERC20(tokenOut).balanceOf(address(this));
+        uint256 g = gasleft();
+        try IV3Pool(pool).swap(address(this), z, int256(amountIn), z ? MIN_SQRT : MAX_SQRT, "") {}
+        catch (bytes memory e) { return (0, 0, 2, e); }
+        gasUsed = g - gasleft();
+        out = IERC20(tokenOut).balanceOf(address(this)) - before;
+        v3pool = address(0);
     }
 
     function _fail(uint8 s, bytes memory e) internal returns (uint256[8] memory, uint8, bytes memory) {

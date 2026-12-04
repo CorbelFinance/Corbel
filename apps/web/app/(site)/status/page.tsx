@@ -1,6 +1,7 @@
 import { BRAND, FLAGS, LAYERS } from "@corbel/config";
 import { Label, Section, StatusChip, WhatCanGoWrong } from "@corbel/ui";
 import { SystemStatus } from "@/components/site/SystemStatus";
+import { MailLink } from "@/components/site/NoMangle";
 
 export const metadata = { title: "Status", description: "Which Corbel layers are open, and the live state of the chain readings behind them." };
 
@@ -32,7 +33,14 @@ export default function Status() {
           </a>
           <StatusChip status="live" />
         </li>
-        {["Launch", "Shield", "Elysium network"].map((k) => (
+        <li className="flex items-center justify-between gap-4 py-5">
+          <a href="/roadmap" className="flex items-baseline gap-4 transition-colors hover:text-[#33bfe0]">
+            <span className="font-mono text-xs text-muted">[007]</span>
+            <span className="font-display text-2xl tracking-tight text-[#33bfe0]">Elysium network</span>
+          </a>
+          <StatusChip status="soon" />
+        </li>
+        {["Launch", "Shield"].map((k) => (
           <li key={k} className="flex items-center justify-between gap-4 py-5">
             <a href="/roadmap" className="font-display text-2xl tracking-tight text-muted transition-colors hover:text-text">
               {k}
@@ -61,14 +69,12 @@ export default function Status() {
           <p className="mt-3 text-muted">Our only Telegram is the one below. Anyone else claiming to be us is not.</p>
           <ul className="mt-4 space-y-2 font-mono text-xs uppercase tracking-[0.1em]">
             <li className="normal-case tracking-normal">
-              <a href="https://t.me/corbelfinance" target="_blank" rel="noreferrer" className="text-text underline decoration-line underline-offset-4 hover:text-leaf">
-                t.me/corbelfinance
+              <a href="https://t.me/CorbelChannel" target="_blank" rel="noreferrer" className="text-text underline decoration-line underline-offset-4 hover:text-leaf">
+                t.me/CorbelChannel
               </a>
             </li>
             <li className="normal-case tracking-normal">
-              <a href={`mailto:${BRAND.email}`} className="text-text underline decoration-line underline-offset-4 hover:text-leaf">
-                {BRAND.email}
-              </a>
+              <MailLink email={BRAND.email} className="text-text underline decoration-line underline-offset-4 hover:text-leaf" />
             </li>
           </ul>
         </div>

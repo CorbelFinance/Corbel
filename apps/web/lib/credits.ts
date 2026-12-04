@@ -4,26 +4,29 @@
  * A top-up is a plain USDG transfer from the wallet to the credits treasury (CREDITS_TREASURY, server env); the sweep
  * reads those transfers from the chain and credits the sender, once per transaction. Spending is recorded line by
  * line (model calls by key, GPU minutes); the balance is top-ups minus spending. Credits are spent only, never paid
- * back out (owner's rule): the page says so before anyone sends anything.
+ * back out: the page says so before anyone sends anything.
  *
- * Holders get a bonus on every top-up by their tier (topUpBonus in @corbel/config: Light +5% up to Core +30%), added
- * as its own line next to the deposit, at most BONUS_DAY_CAP dollars a wallet a day. Holding gives no credit by itself
- * and burning $CORBEL is not a way in.
+ * Top-up bonuses are 0 for every tier (never below cost). With the provider's fee a bonus sold
+ * credits under what the models cost; a holder's benefit is now a lower markup by tier (lib/markup), never below 7%.
+ * The bonus code stays for lines already written. Holding gives no credit by itself and burning $CORBEL is not a way
+ * in.
  *
  * Model keys (cm_…) are separate from the read-only API keys: each belongs to a wallet, spends from its balance and
  * has its own daily cap in USD, so a runaway script stops itself. Only a SHA-256 of a key is stored.
  */
 import { createHash, randomBytes } from "node:crypto";
+import { runsJobs } from "@/lib/role";
 import { getClient } from "@corbel/data/chain";
 import { store } from "./store";
-import { topUpBonusFor } from "@corbel/config";
+import { CREDITS_MARKUP, INVITE, topUpBonusFor } from "@corbel/config";
 import { tierOf } from "./tiers";
+import { limitKey } from "./sybil";
 
 /** The most top-up bonus one wallet gets in a day, in dollars. */
 export const BONUS_DAY_CAP = 50;
 
 /** The base markup on list price (no tier); a holder's own markup comes from lib/markup by tier. */
-export const MARKUP = 0.1;
+export const MARKUP = CREDITS_MARKUP;
 export const CREDITS = { minTopUp: 1, maxKeys: 5, defaultCap: 5, maxCap: 500 } as const;
 const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -42,7 +45,11 @@ const db = () =>
      CREATE TABLE IF NOT EXISTS burns (tx TEXT PRIMARY KEY, wallet TEXT NOT NULL, coins REAL NOT NULL, price REAL NOT NULL, usd REAL NOT NULL, block INTEGER NOT NULL, at INTEGER NOT NULL, day TEXT NOT NULL);
      CREATE INDEX IF NOT EXISTS burns_wallet ON burns (wallet);
      CREATE TABLE IF NOT EXISTS bonuses (tx TEXT PRIMARY KEY, wallet TEXT NOT NULL, usd REAL NOT NULL, rate REAL NOT NULL, at INTEGER NOT NULL, day TEXT NOT NULL);
-     CREATE INDEX IF NOT EXISTS bonuses_wallet ON bonuses (wallet, day);`,
+     CREATE INDEX IF NOT EXISTS bonuses_wallet ON bonuses (wallet, day);
+     CREATE TABLE IF NOT EXISTS invites (wallet TEXT PRIMARY KEY, inviter TEXT NOT NULL, at INTEGER NOT NULL);
+     CREATE INDEX IF NOT EXISTS invites_inviter ON invites (inviter);
+     CREATE TABLE IF NOT EXISTS invite_credits (id INTEGER PRIMARY KEY AUTOINCREMENT, inviter TEXT NOT NULL, wallet TEXT NOT NULL, ref TEXT, usd REAL NOT NULL, at INTEGER NOT NULL, day TEXT NOT NULL);
+     CREATE INDEX IF NOT EXISTS invite_credits_inviter ON invite_credits (inviter);`,
     // spending from the daily lock credit is told apart from spending of the paid balance
     (d) => {
       try {
@@ -64,7 +71,10 @@ export const creditsOpen = () => treasuryOpen();
 
 // ---------------------------------------------------------------- balance and spending
 
-export type Balance = { deposited: number; bonus: number; burned: number; spent: number; balance: number; allowance: number; allowanceLeft: number; spendable: number };
+/** All holders' daily credits together, in USD a day. */
+export const holderCreditDay = () => Math.max(0, Number(process.env.HOLDER_CREDIT_DAY_USD ?? 5) || 0);
+
+export type Balance = { deposited: number; bonus: number; burned: number; invites: number; spent: number; balance: number; allowance: number; allowanceLeft: number; spendable: number };
 
 /** The paid balance (USDG top-ups plus burn top-ups, minus what was spent from it) and today's lock credit. */
 export function balance(wallet: string): Balance {
@@ -74,20 +84,23 @@ export function balance(wallet: string): Balance {
   const dep = one("SELECT COALESCE(SUM(usd), 0) AS s FROM deposits WHERE wallet = ?", w);
   const burned = one("SELECT COALESCE(SUM(usd), 0) AS s FROM burns WHERE wallet = ?", w);
   const bonus = one("SELECT COALESCE(SUM(usd), 0) AS s FROM bonuses WHERE wallet = ?", w);
+  const invites = one("SELECT COALESCE(SUM(usd), 0) AS s FROM invite_credits WHERE inviter = ?", w);
   const sp = one("SELECT COALESCE(SUM(usd), 0) AS s FROM spends WHERE wallet = ? AND src = 'balance'", w);
-  // holding gives no daily credit any more; the column stays for lines already written
-  const grant = 0;
+  // a holder's daily credit for paid models, video, voice and GPUs (by tier, since 2026-12-01); every holder together
+  // shares one daily budget, so the free part can never cost more than HOLDER_CREDIT_DAY_USD a day
+  const grant = tierOf(w)?.credit ?? 0;
   const usedToday = one("SELECT COALESCE(SUM(usd), 0) AS s FROM spends WHERE wallet = ? AND src = 'allowance' AND day = ?", w, today());
-  const bal = Math.max(0, dep + bonus + burned - sp);
-  const left = Math.max(0, grant - usedToday);
-  return { deposited: dep, bonus, burned, spent: sp, balance: bal, allowance: grant, allowanceLeft: left, spendable: bal + left };
+  const poolLeft = grant > 0 ? Math.max(0, holderCreditDay() - one("SELECT COALESCE(SUM(usd), 0) AS s FROM spends WHERE src = 'allowance' AND day = ?", today())) : 0;
+  const bal = Math.max(0, dep + bonus + burned + invites - sp);
+  const left = Math.max(0, Math.min(grant - usedToday, poolLeft));
+  return { deposited: dep, bonus, burned, invites, spent: sp, balance: bal, allowance: grant, allowanceLeft: left, spendable: bal + left };
 }
 
 /**
  * Records spending: today's lock credit first, then the paid balance. Never below zero: an amount above what is
  * left is cut to it. Returns what was taken.
  */
-export function charge(wallet: string, kind: "model" | "gpu", usd: number, opts: { key?: string | null; ref?: string } = {}): number {
+export function charge(wallet: string, kind: "model" | "gpu" | "api", usd: number, opts: { key?: string | null; ref?: string } = {}): number {
   const d = db();
   if (!d || !(usd > 0)) return 0;
   const b = balance(wallet);
@@ -96,6 +109,8 @@ export function charge(wallet: string, kind: "model" | "gpu", usd: number, opts:
   const ins = d.prepare("INSERT INTO spends (wallet, key, kind, ref, usd, at, day, src) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   if (fromGrant > 0) ins.run(wallet.toLowerCase(), opts.key ?? null, kind, opts.ref ?? null, fromGrant, Date.now(), today(), "allowance");
   if (fromBal > 0) ins.run(wallet.toLowerCase(), opts.key ?? null, kind, opts.ref ?? null, fromBal, Date.now(), today(), "balance");
+  // GPU time is reserved and settled later, so only model spending (chat, media, the API) counts for an invite
+  if (fromBal > 0 && kind === "model") inviteReward(wallet, fromBal, opts.ref ?? null);
   return fromGrant + fromBal;
 }
 
@@ -122,11 +137,61 @@ export function settle(wallet: string, reserveRef: string, used: number, ref: st
   return backBal;
 }
 
+// ---------------------------------------------------------------- invites, paid in Credits
+
+const ADDR = /^0x[0-9a-f]{40}$/;
+const teamSet = () => new Set(`${process.env.TEAM_WALLETS ?? ""},${process.env.ADMIN_WALLETS ?? ""},${process.env.NO_POINTS_WALLETS ?? ""}`.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
+
+/**
+ * Ties a wallet that just signed in to the holder whose invite link it came from. Only once, only for a new wallet
+ * (no top-up and no spending yet, no tier), from any wallet, never to
+ * itself, to a team wallet or to a wallet the linker already counts as the same person. Returns why it was refused, or null when tied.
+ */
+export function bindInvite(wallet: string, by: string): string | null {
+  const d = db();
+  const w = wallet.toLowerCase(), b = by.toLowerCase();
+  if (!d || !ADDR.test(w) || !ADDR.test(b)) return "bad address";
+  if (w === b) return "self";
+  const team = teamSet();
+  if (team.has(w) || team.has(b)) return "team";
+  if (tierOf(w)) return "already a holder";
+  if (d.prepare("SELECT 1 FROM invites WHERE wallet = ?").get(w)) return "already invited";
+  if (d.prepare("SELECT 1 FROM deposits WHERE wallet = ? UNION SELECT 1 FROM spends WHERE wallet = ? LIMIT 1").get(w, w)) return "not new";
+  const gw = limitKey(w).gid, gb = limitKey(b).gid;
+  if (gw && gw === gb) return "same person";
+  d.prepare("INSERT INTO invites (wallet, inviter, at) VALUES (?, ?, ?)").run(w, b, Date.now());
+  return null;
+}
+
+/** The inviter's share of our markup on what an invited wallet just paid from its balance for a model. */
+function inviteReward(wallet: string, paid: number, ref: string | null) {
+  const d = db();
+  const w = wallet.toLowerCase();
+  const row = d?.prepare("SELECT inviter, at FROM invites WHERE wallet = ?").get(w) as { inviter: string; at: number } | undefined;
+  if (!d || !row || Date.now() - row.at > INVITE.days * 86_400_000) return;
+  // a wallet that became a holder pays a lower markup and is no longer someone brought in
+  if (tierOf(w)) return;
+  const usd = Math.round(paid * (MARKUP / (1 + MARKUP)) * INVITE.share * 1e6) / 1e6;
+  if (usd > 0) d.prepare("INSERT INTO invite_credits (inviter, wallet, ref, usd, at, day) VALUES (?, ?, ?, ?, ?, ?)").run(row.inviter, w, ref, usd, Date.now(), today());
+}
+
+/** What a holder's invites brought: wallets tied, how many of them paid, Credits earned. */
+export function inviteStats(by: string) {
+  const d = db();
+  const b = by.toLowerCase();
+  const n = (sql: string) => ((d?.prepare(sql).get(b) as { n: number } | undefined)?.n ?? 0);
+  return {
+    invited: n("SELECT COUNT(*) AS n FROM invites WHERE inviter = ?"),
+    paying: n("SELECT COUNT(DISTINCT wallet) AS n FROM invite_credits WHERE inviter = ?"),
+    earned: n("SELECT COALESCE(SUM(usd), 0) AS n FROM invite_credits WHERE inviter = ?"),
+  };
+}
+
 export function history(wallet: string) {
   const w = wallet.toLowerCase();
   const d = db();
   const deps = (d?.prepare("SELECT tx, usd, block, at FROM deposits WHERE wallet = ? ORDER BY at DESC LIMIT 50").all(w) ?? []) as { tx: string; usd: number; block: number; at: number }[];
-  const spends = (d?.prepare("SELECT kind, ref, usd, at, src FROM spends WHERE wallet = ? ORDER BY at DESC LIMIT 100").all(w) ?? []) as { kind: string; ref: string | null; usd: number; at: number; src: string }[];
+  const spends = (d?.prepare("SELECT id, kind, ref, usd, at, src FROM spends WHERE wallet = ? ORDER BY at DESC LIMIT 100").all(w) ?? []) as { id: number; kind: string; ref: string | null; usd: number; at: number; src: string }[];
   const burns = (d?.prepare("SELECT tx, coins, price, usd, block, at FROM burns WHERE wallet = ? ORDER BY at DESC LIMIT 50").all(w) ?? []) as { tx: string; coins: number; price: number; usd: number; block: number; at: number }[];
   const bonuses = (d?.prepare("SELECT tx, usd, rate, at FROM bonuses WHERE wallet = ? ORDER BY at DESC LIMIT 50").all(w) ?? []) as { tx: string; usd: number; rate: number; at: number }[];
   return { deposits: deps, spends, burns, bonuses };
@@ -171,6 +236,14 @@ const keySpentToday = (hash: string) => ((db()?.prepare("SELECT COALESCE(SUM(usd
  * The model key a request carries (Authorization: Bearer cm_…): its owner, hash, and how much it may still spend now
  * (the lower of the wallet's balance and what is left of the key's daily cap). An error to show otherwise.
  */
+/** The owner of the model key a request carries, whatever its cap and balance: for reading back what the key made. */
+export function keyOwner(req: Request): string | null {
+  const raw = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+  if (!/^cm_[0-9a-f]{48}$/.test(raw)) return null;
+  const row = db()?.prepare("SELECT owner FROM mkeys WHERE hash = ? AND revoked IS NULL").get(hashOf(raw)) as { owner: string } | undefined;
+  return row?.owner ?? null;
+}
+
 export function modelKeyOf(req: Request): { owner: string; hash: string; left: number } | { error: string; status: number } {
   const raw = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
   if (!/^cm_[0-9a-f]{48}$/.test(raw)) return { error: "Send your Corbel model key as Authorization: Bearer cm_…", status: 401 };
@@ -238,6 +311,7 @@ export function addBonus(tx: string, wallet: string, usd: number) {
 }
 
 export function startCreditsSweep() {
+  if (!runsJobs()) return; // a web process leaves this to the worker (lib/role)
   if (st.timer || !creditsOpen()) return;
   const sweep = () => {
     void scanTopUps();
@@ -245,4 +319,32 @@ export function startCreditsSweep() {
   st.timer = setInterval(sweep, 30_000);
   st.timer.unref?.();
   sweep();
+}
+
+/** Paid balance spent on x402 tools through Corbel keys since `since` (ms), by wallet: real money, not lock credit. */
+export function x402KeySpends(since: number): { wallet: string; usd: number }[] {
+  const d = db();
+  if (!d) return [];
+  return d.prepare("SELECT wallet, SUM(usd) AS usd FROM spends WHERE ref LIKE 'x402:%' AND src = 'balance' AND at > ? GROUP BY wallet").all(since) as { wallet: string; usd: number }[];
+}
+
+/** Gives a wallet Credits as a prize (spend only, never withdrawn). One grant per ref, so a prize is never given twice. */
+export function grantCredits(wallet: string, usd: number, ref: string): boolean {
+  const d = db();
+  if (!d || !(usd > 0)) return false;
+  const now = Date.now();
+  const r = d.prepare("INSERT OR IGNORE INTO bonuses (tx, wallet, usd, rate, at, day) VALUES (?, ?, ?, 0, ?, ?)").run(ref, wallet.toLowerCase(), Math.round(usd * 100) / 100, now, today());
+  return Number(r.changes) > 0;
+}
+
+/**
+ * Our net markup on Credits between two times: what outside wallets spent from their paid balance on models and the
+ * API, times the lowest markup any tier pays. It can only undercount what we earned, never overcount it.
+ */
+export function markupEarned(from: number, to: number, floor: number, skip: (wallet: string) => boolean): number {
+  const d = db();
+  if (!d) return 0;
+  const rows = d.prepare("SELECT wallet, SUM(usd) AS usd FROM spends WHERE src = 'balance' AND kind IN ('model', 'api') AND usd > 0 AND at >= ? AND at < ? GROUP BY wallet").all(from, to) as { wallet: string; usd: number }[];
+  const spent = rows.filter((r) => !skip(r.wallet)).reduce((a, r) => a + r.usd, 0);
+  return Math.round(((spent * floor) / (1 + floor)) * 100) / 100;
 }

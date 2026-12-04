@@ -7,7 +7,7 @@
  * in; all of it off under prefers-reduced-motion.
  */
 import { useState } from "react";
-import { AI_ACCESS, FULL_MODELS, hasFull, type AiTier } from "@corbel/config";
+import { AI_ACCESS, INVITE, hasFull, type AiTier } from "@corbel/config";
 
 const fmt = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toLocaleString("en", { maximumFractionDigits: 1 })}M` : n >= 1_000 ? `${(n / 1_000).toLocaleString("en", { maximumFractionDigits: 1 })}K` : String(n));
 const cell = (n: number, unit = "") => (n ? `${n}${unit}` : "—");
@@ -15,17 +15,13 @@ const pct = (v: number) => `${+(v * 100).toFixed(1)}%`;
 const T = AI_ACCESS.tiers;
 /** label, text, and the number a bar is drawn from (higher is better; null = no bar) */
 const ROWS: [string, (t: AiTier) => string, ((t: AiTier) => number) | null][] = [
-  ["Models", (t) => (hasFull(t) ? `All ${FULL_MODELS}` : "More models"), null],
-  ["Quality", (t) => (hasFull(t) ? "Highest" : "Standard"), null],
-  ["Text messages", (t) => `${t.text} a day`, (t) => t.text],
+  ["Free chat", (t) => `${t.text} messages a day`, (t) => t.text],
   ["Per message", (t) => `${t.chars.toLocaleString("en")} characters`, (t) => t.chars],
-  ["Pictures", (t) => cell(t.image, " a day"), (t) => t.image],
-  ["Video", (t) => cell(t.video, " a day"), (t) => t.video],
-  ["Voice", (t) => cell(t.voice, " a day"), (t) => t.voice],
-  ["Music, upscale", (t) => (t.music ? `${t.music} + ${t.upscale} a day` : "—"), (t) => t.music + t.upscale],
-  ["Credit cap", (t) => (t.cap ? `${t.cap} a day` : "—"), (t) => t.cap],
-  ["Markup on Credits", (t) => (t.markup ? pct(t.markup) : "None"), (t) => 0.1 - t.markup],
-  ["Top-up bonus", (t) => `+${pct(t.topUpBonus)}`, (t) => t.topUpBonus],
+  ["Free pictures", (t) => cell(t.image, " a day"), (t) => t.image],
+  ["Video and voice", () => "From Credits", null],
+  ["Daily credit", (t) => `$${t.credit.toFixed(2)} a day`, (t) => t.credit],
+  ["Invite credit", () => `${INVITE.share * 100}% of our markup`, null],
+  ["Markup on Credits", (t) => (t.markup ? pct(t.markup) : "None"), (t) => 0.15 - t.markup],
   ["Free GPU time", (t) => (t.gpuMinutes ? `${t.gpuMinutes} min a day` : "—"), (t) => t.gpuMinutes],
   ["API limits", (t) => `${t.apiBoost}×`, (t) => t.apiBoost],
   ["Telegram alerts", (t) => (t.alerts === null ? "Any number of tokens" : `${t.alerts} tokens`), (t) => (t.alerts === null ? 1e9 : t.alerts)],
@@ -35,7 +31,7 @@ const ROWS: [string, (t: AiTier) => string, ((t: AiTier) => number) | null][] = 
 const RULES = [
   ["7d", "The lowest balance counts", `Your tier is set by the lowest balance of the last ${AI_ACCESS.holdDays} days, so coins passed between wallets or borrowed for a minute do not count.`],
   ["1×", "One person, one limit", "Wallets that clearly belong to one person share one tier's limits; every group is reviewed by a person."],
-  ["00", "A fresh day at 00:00 UTC", "Counts reset daily and do not roll over; each wallet also has a cap in credits, whatever the counts allow."],
+  ["00", "A fresh day at 00:00 UTC", "Counts and the daily credit reset daily and do not roll over. Free use shares one daily budget for all holders; past it, the rest of the day is paid from Credits."],
 ] as const;
 // step heights on a log scale of the threshold, so 100K and 10M both read
 const lo = Math.log10(T[0]!.minCoins), hi = Math.log10(T.at(-1)!.minCoins);
@@ -69,14 +65,14 @@ export function HolderPrompts() {
         <div>
           <p className="font-mono text-[12px] uppercase tracking-[0.1em] text-[var(--ai)]">AI for holders · live</p>
           <h3 className="mt-3 font-display text-[clamp(1.6rem,1rem+1.5vw,2.5rem)] leading-[1.08] tracking-tight text-text">
-            Hold Corbel. {`Top holders use all ${FULL_MODELS} models.`}
+            Hold Corbel. {"Top holders use every model."}
           </h3>
-          <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted">Text, pictures, video, voice and music in one chat. What a wallet opens depends on the coins it holds, read from the chain. Pick a tier to see it in the table.</p>
+          <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-muted">Text, pictures, video and voice in one chat. What is free for a wallet depends on the coins it holds, read from the chain. Pick a tier to see it in the table.</p>
           <dl className="mt-6 grid grid-cols-3 gap-px overflow-hidden rounded-xl border border-line bg-line">
             {([
               ["Text a day", `${at.text}`],
               ["Pictures a day", `${at.image}`],
-              ["Top-up bonus", `+${pct(at.topUpBonus)}`],
+              ["Markup on Credits", pct(at.markup)],
             ] as const).map(([k, v]) => (
               <div key={k} className="bg-[#0f0f0f] px-4 py-3">
                 <dt className="text-[12.5px] text-muted">{k}</dt>

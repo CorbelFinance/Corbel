@@ -25,6 +25,8 @@ export function LaunchDesk() {
     const r = await fetch("/api/launchpad", { cache: "no-store" }).catch(() => null);
     if (!r || r.status === 503) return setS(null);
     const j = (await r.json()) as S;
+    // not deployed: the desk stays hidden, as before
+    if ((j as { mode?: string }).mode === "off") return setS(null);
     if (j.error) setErr(j.error);
     else setS(j);
   }, []);

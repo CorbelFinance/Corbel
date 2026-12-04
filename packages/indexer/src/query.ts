@@ -108,6 +108,23 @@ export function v4PoolsFor(token: string) {
   }));
 }
 
+/** One v4 pool by its id, with the key a swap needs; undefined when the index is not open, null when unknown. */
+export function v4PoolById(id: string) {
+  const d = get();
+  if (!d) return undefined;
+  const r = d.prepare(`SELECT id, token0, token1, fee, tick_spacing, hooks, block, tx FROM pools WHERE kind = 'v4' AND id = ?`).get(id.toLowerCase()) as
+    | { id: string; token0: string; token1: string; fee: number; tick_spacing: number; hooks: string; block: number; tx: string }
+    | undefined;
+  if (!r) return null;
+  return {
+    kind: "v4" as const,
+    id: r.id as `0x${string}`,
+    key: { currency0: r.token0 as `0x${string}`, currency1: r.token1 as `0x${string}`, fee: r.fee, tickSpacing: r.tick_spacing, hooks: r.hooks as `0x${string}` },
+    block: r.block,
+    tx: r.tx as `0x${string}`,
+  };
+}
+
 /** Pools launched by an address. `dead`: drained V2 pairs, out of `checked` pools whose liveness is known (V2, and v4 with liquidity in range). */
 export function launcherHistory(addr: string) {
   const d = get();

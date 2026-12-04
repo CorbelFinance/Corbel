@@ -7,7 +7,7 @@ export function LoaderStats({ part }: { part: "block" | "pools" }) {
   const [v, setV] = useState<string | null>(null);
   useEffect(() => {
     const ctl = new AbortController();
-    const url = part === "block" ? "/api/net" : "/api/launches";
+    const url = part === "block" ? "/api/net" : "/api/launches?auto=1";
     fetch(url, { signal: ctl.signal })
       .then((r) => r.json())
       .then((j: { block?: string | null; hours?: { v2: number; v4: number }[] }) => {

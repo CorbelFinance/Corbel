@@ -1,14 +1,14 @@
 import { PayPerCall } from "./PayPerCall";
+import { RhOnly } from "./NetNotice";
 import { GaslessDesk } from "./GaslessDesk";
 import { GaslessWallet } from "./GaslessWallet";
 import { OrdersWallet } from "./OrdersWallet";
-import { BasketDesk } from "./BasketDesk";
+import { BasketBuilder } from "./BasketBuilder";
 import { IssuerReserves } from "./IssuerReserves";
 import { TokenShelf } from "./TokenShelf";
 import { CopycatBoard } from "./CopycatBoard";
 import { AddressCheck } from "./AddressCheck";
 import { SellReplay } from "./SellReplay";
-import Link from "next/link";
 import type { Layer, Tab } from "@corbel/config";
 import { AgentGuard } from "./AgentGuard";
 import { AgentHub } from "./AgentHub";
@@ -16,8 +16,9 @@ import { MandateVerdict } from "./MandateVerdict";
 import { ExitSplit } from "./ExitSplit";
 import { WhaleRadar } from "./WhaleRadar";
 import { AccountDashboard } from "./AccountDashboard";
-import { TrustCheck } from "./TrustCheck";
+import { CorbelCheck } from "./CorbelCheck";
 import { LoanCalc } from "./LoanCalc";
+import { CollateralFit } from "./CollateralFit";
 import { Radar } from "./Radar";
 import { TrustApi } from "./TrustApi";
 import { Quote } from "./Quote";
@@ -27,18 +28,27 @@ import { StockDesk } from "./StockDesk";
 import { AccountPanel } from "./AccountPanel";
 import { DecisionLog } from "./DecisionLog";
 import { AgentVersus } from "./AgentVersus";
+import { CrashTest } from "./CrashTest";
+import { AgentConsole } from "./AgentConsole";
 import { OrdersEscrow } from "./OrdersEscrow";
+import { FillerBook } from "./FillerBook";
 import { LaunchDesk } from "./LaunchDesk";
 import { AgentRegistry } from "./AgentRegistry";
 import { FairLaunch } from "./FairLaunch";
 import { Terminal } from "./Terminal";
 import { StockMarket } from "./StockMarket";
-import { EarnPools } from "./EarnPools";
+import { StocksWorkspace } from "./stocks/Workspace";
+import { TradingKit } from "./TradingKit";
+import { LiveColumns } from "./LiveColumns";
+import { FeeSplit } from "./earn/FeeSplit";
+import { PoolMap } from "./PoolMap";
+import { KeepCalc } from "./KeepCalc";
+import { LpPositions } from "./LpPositions";
 import { WeekendGap } from "./WeekendGap";
 import { GapHistory } from "./GapHistory";
 import { LimitDelay, MandateBuilder, OrderPlanner } from "./Planners";
 import { AlphaBoard } from "./AlphaBoard";
-import { EarnGrid } from "./EarnGrid";
+import { EarnHub } from "./earn/EarnHub";
 import { Transparency } from "./Transparency";
 import { PadBoard } from "./PadBoard";
 import { CreatorDossier } from "./CreatorDossier";
@@ -54,9 +64,10 @@ import { BotVolume } from "./BotVolume";
 import { PropChallenge } from "./PropChallenge";
 import { OrdersDesk } from "./OrdersDesk";
 import { AgentWallet } from "./AgentWallet";
-import { ModelConsensus } from "./ModelConsensus";
+import { CreatorFeeLedger } from "./CreatorFees";
 import {
   AgentLimits,
+  AgentSafety,
   Alerts,
   ContractRegister,
   FillerDesk,
@@ -75,17 +86,23 @@ export function TabWidget({ kind, layer }: { kind: NonNullable<Tab["widget"]>; l
       return <Terminal />;
     case "stock-market":
       return (
-        <div className="space-y-6">
+        <StocksWorkspace tab="market">
           <StockMarket />
           <GapHistory />
-        </div>
+        </StocksWorkspace>
       );
     case "earn-pools":
       return (
-        <div className="space-y-6">
-          <EarnGrid />
-          <EarnPools />
-        </div>
+        // the board with the selected pool's planner beside it, then the charts, then any address's positions
+        <>
+          <EarnHub />
+          <div className="stx stx-earn mt-4 space-y-4">
+            <FeeSplit />
+            <PoolMap />
+            <KeepCalc />
+            <LpPositions />
+          </div>
+        </>
       );
     case "steps":
       return <Flow layer={layer} />;
@@ -97,33 +114,58 @@ export function TabWidget({ kind, layer }: { kind: NonNullable<Tab["widget"]>; l
       return (
         <div className="space-y-6">
           <OrdersWallet />
-          <OrdersEscrow />
-          <OrdersDesk />
-          <OrderPlanner />
-          <OrderTypes />
+          {/* the escrow, the browser desk and the planner read Robinhood Chain's WETH/USDG pools */}
+          <RhOnly>
+            <OrdersEscrow />
+            <OrdersDesk />
+            {/* the planner and the order types explain; folded so the two working desks come first */}
+            <details className="group rounded-2xl border border-line">
+              <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-[14px] text-text">
+                Plan an order, and how each kind works
+                <span aria-hidden className="text-muted transition-transform group-open:rotate-180">⌄</span>
+              </summary>
+              <div className="space-y-6 border-t border-line p-4">
+                <OrderPlanner />
+                <OrderTypes />
+              </div>
+            </details>
+          </RhOnly>
         </div>
       );
     case "filler-desk":
-      return <FillerDesk />;
+      return (
+        <div className="space-y-6">
+          <RhOnly>
+            <FillerBook />
+          </RhOnly>
+          <FillerDesk />
+        </div>
+      );
     case "agent-limits":
       return (
         // the two short panels side by side, the long ones full width under them: stacked in one column they left the
         // right half empty below the timeline
         <div className="space-y-6">
+          <AgentSafety />
           <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:items-stretch">
             <AgentLimits />
             <LimitDelay />
           </div>
           <AgentKey />
-          <AgentWallet />
-          <LiveMandate />
+          <RhOnly>
+            <AgentWallet />
+            <LiveMandate />
+          </RhOnly>
         </div>
       );
     case "strategies":
       return (
         <div className="space-y-6">
           <MandateBuilder />
-          <Strategies />
+          {/* a fixed card about the Robinhood Chain demo mandate */}
+          <RhOnly>
+            <Strategies />
+          </RhOnly>
         </div>
       );
     case "prop-desk":
@@ -144,6 +186,10 @@ export function TabWidget({ kind, layer }: { kind: NonNullable<Tab["widget"]>; l
       return <CreatorDossier />;
     case "sell-many":
       return <SellMany />;
+    case "trading-kit":
+      return <TradingKit />;
+    case "live-columns":
+      return <LiveColumns />;
     case "practice":
       return <Practice />;
     case "agent-learn":
@@ -155,33 +201,22 @@ export function TabWidget({ kind, layer }: { kind: NonNullable<Tab["widget"]>; l
         <div className="space-y-6">
           <AccountDashboard />
           <AccountPanel />
-          <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-dashed border-line px-5 py-3.5">
-            <span className="rounded-full border border-line px-2 font-medium text-[12px] uppercase tracking-[0.08em] text-muted">soon</span>
-            <p className="min-w-0 flex-1 text-[13px] text-muted">
-              <span className="text-text">Corbel One vault.</span> One USDG balance that earns in a lending vault until you swap; it shows here once live.
-            </p>
-            <Link href="/app/account/pools" className="text-[13px] text-ui underline decoration-ui/30 underline-offset-4 hover:decoration-ui">
-              Pool fees today →
-            </Link>
-          </div>
         </div>
       );
     case "trust-check":
-      return (
-        <div className="space-y-6">
-          <TrustCheck />
-          <ModelConsensus />
-        </div>
-      );
+      // Corbel Check: token, creator and address in one tool
+      return <CorbelCheck />;
     case "trust-radar":
       return (
         <div className="space-y-3">
           <TokenShelf />
-          <LaunchBrief />
-          <AlphaBoard />
-          <PadBoard />
-          <LaunchOutcomes />
-          <CopycatBoard />
+          <RhOnly>
+            <LaunchBrief />
+            <AlphaBoard />
+            <PadBoard />
+            <LaunchOutcomes />
+            <CopycatBoard />
+          </RhOnly>
           <Radar />
         </div>
       );
@@ -195,8 +230,11 @@ export function TabWidget({ kind, layer }: { kind: NonNullable<Tab["widget"]>; l
       return (
         <div className="space-y-6">
           <LaunchAnalytics />
-          <BotVolume />
-          <LaunchBrief verdict={false} />
+          <RhOnly>
+            <BotVolume />
+            <LaunchBrief verdict={false} />
+            <CreatorFeeLedger />
+          </RhOnly>
         </div>
       );
     case "mandate-lab":
@@ -211,22 +249,32 @@ export function TabWidget({ kind, layer }: { kind: NonNullable<Tab["widget"]>; l
     case "agent-hub":
       return (
         <div className="space-y-4">
-          <MandateVerdict page="hub" />
+          <RhOnly>
+            <MandateVerdict page="hub" />
+          </RhOnly>
           <AgentRegistry />
-          <AgentHub />
+          <RhOnly>
+            <AgentHub />
+          </RhOnly>
         </div>
       );
     case "trust-api":
       return <TrustApi />;
     case "stock-desk":
+      // the list first, the weekend record under it
       return (
-        <div className="mx-auto max-w-[76rem] space-y-6">
-          <WeekendGap />
+        <StocksWorkspace tab="desk">
           <StockDesk />
-        </div>
+          <WeekendGap />
+        </StocksWorkspace>
       );
     case "loan-calc":
-      return <LoanCalc />;
+      return (
+        <StocksWorkspace tab="loan">
+          <LoanCalc />
+          <CollateralFit />
+        </StocksWorkspace>
+      );
     case "fair-launch":
       return (
         <>
@@ -240,17 +288,33 @@ export function TabWidget({ kind, layer }: { kind: NonNullable<Tab["widget"]>; l
       return <SellReplay />;
     case "agent-versus":
       return <AgentVersus />;
+    case "crash-test":
+      return <CrashTest />;
+    case "agent-console":
+      return <AgentConsole />;
     case "gasless":
       return (
         <div className="space-y-3">
           <GaslessWallet />
-          <GaslessDesk />
+          {/* the test-fork desk is Robinhood Chain's */}
+          <RhOnly>
+            <GaslessDesk />
+          </RhOnly>
         </div>
       );
     case "issuer-reserves":
-      return <IssuerReserves />;
+      return (
+        <StocksWorkspace tab="reserves">
+          <IssuerReserves />
+        </StocksWorkspace>
+      );
     case "basket":
-      return <BasketDesk />;
+      // ready baskets on the best route of each part, one batch from your wallet (2026-11-30)
+      return (
+        <StocksWorkspace tab="baskets">
+          <BasketBuilder />
+        </StocksWorkspace>
+      );
     case "pay-per-call":
       return <PayPerCall />;
     case "decision-log":

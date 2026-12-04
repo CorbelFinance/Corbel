@@ -31,6 +31,7 @@ type R = {
   reports: { id: string; label: string; pts: number; week: number }[];
   social: { x: string | null; telegram: string | null };
   minTxs: number;
+  history?: { week: string; pool: number; lock: string; tx: string; winners: { place: string; who: string; pts: number; prize: number }[]; burned: number; note: string }[];
   board: Row[];
   eligible: number;
   me: { id?: string; pts: number; rank: number | null; mult: number; nick: string | null; live: boolean; wallet: string; today: Record<string, number>; claim: { week: string; round: number; amount: string; proof: Hex[]; claimed: boolean; drop: string } | null } | null;
@@ -42,7 +43,6 @@ const GOLD = "#e8c46a", SILVER = "#c9d2cf", BRONZE = "#cf8a5a", DRAW = "#8d72e8"
 const PLACE = [GOLD, SILVER, BRONZE];
 /** How much a step takes, from the action itself: a click, a deeper tool, a one-time setup, or a transaction. */
 const effortOf = (a: Act): [number, string] => (a.onchain ? [4, "On chain"] : a.cap === 1 ? [3, "One-time"] : a.pts >= 5 ? [2, "Deeper"] : [1, "Quick"]);
-const TIER_NAME: Record<string, string> = { none: "No tier", light: "Light", plus: "Plus", full: "Full", core: "Core" };
 
 function useLeft(end: number) {
   const [now, setNow] = useState(() => Date.now());
@@ -142,6 +142,8 @@ export function RewardsBoard() {
   const { linked } = useLinked();
   const [claimMsg, setClaimMsg] = useState<string | null>(null);
   const [r, setR] = useState<R | null>(null);
+  // which week the board shows: this one (null) or a closed one from the history
+  const [pick, setPick] = useState<string | null>(null);
   const [nick, setNick] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [only, setOnly] = useState<string | null>(null);
@@ -152,7 +154,9 @@ export function RewardsBoard() {
       .then((j) => (setR(j), setNick(j.me?.nick ?? "")))
       .catch(() => undefined);
   }, []);
-  useEffect(() => load(), [load, auth.address]);
+  useEffect(() => {
+    load();
+  }, [load, auth.address]);
   const toneOf = useMemo(() => Object.fromEntries((r?.blocks ?? []).map((b) => [b.id, b])), [r]);
   if (!r) return <p className="text-[14px] text-muted">Reading this week…</p>;
 
@@ -179,6 +183,7 @@ export function RewardsBoard() {
     load();
   }
 
+  const view = pick ?? r.week, setView = (w: string) => setPick(w === r.week ? null : w);
   const s = r.season, pool = s.poolCoins, draw = (pool * s.drawShare) / s.drawWinners;
   const prizes = [
     { k: "1st place", v: pool * s.podium[0]!, c: GOLD, how: "Most points" },
@@ -190,7 +195,6 @@ export function RewardsBoard() {
   const order = (id: string) => r.blocks.findIndex((b) => b.id === id);
   const acts = r.actions.filter((a) => !only || a.block === only).sort((a, b) => order(a.block) - order(b.block) || a.pts - b.pts);
   const rows = byPts ? [...acts].sort((a, b) => b.pts * b.cap - a.pts * a.cap) : acts;
-  const myMult = r.me?.mult ?? 1;
   const progress = r.me ? Math.min(1, r.me.pts / s.minPoints) : 0;
   const card = "rounded-2xl border border-[#222] bg-[#0f0f0f]";
 
@@ -266,7 +270,7 @@ export function RewardsBoard() {
         <ol className="grid gap-px overflow-hidden rounded-2xl border border-[#222] bg-[#222] sm:grid-cols-2 lg:grid-cols-4">
           {[
             ["Sign in", "With your wallet at the top right. One message, no gas, no coins needed."],
-            ["Use the tools", `Every tool below earns points, up to a daily cap. Holders earn up to ×${Math.max(...Object.values(r.mult))}.`],
+            ["Use the tools", "Every tool below earns points, up to a daily cap. The same points for everyone."],
             ["Week closes", `Monday 00:00 UTC. Top 3 win; ${s.drawWinners} more are drawn from everyone with ${s.minPoints}+ points.`],
             ["Coins arrive", "Sent to the winner's wallet by the reward contract. You can also claim it yourself."],
           ].map(([k, v], i) => (
@@ -287,7 +291,6 @@ export function RewardsBoard() {
               <p className="text-[17px] font-semibold text-text">You are not signed in</p>
               <p className="mt-1 text-[14px] text-muted">Sign in with your wallet at the top right (one message, no gas) and every tool you use earns points.</p>
             </div>
-            <p className="font-mono text-[12px] text-muted">{`Holders: ${Object.entries(r.mult).filter(([k]) => k !== "none").map(([k, v]) => `${TIER_NAME[k] ?? k} ×${v}`).join(" · ")}`}</p>
           </div>
         ) : (
           <div className="grid gap-8 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
@@ -296,9 +299,7 @@ export function RewardsBoard() {
               <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
                 <p className="font-display text-6xl leading-none tracking-tight text-text">{r.me.pts.toLocaleString("en-US")}</p>
                 <p className="text-[14px] text-muted">points</p>
-                <span className="rounded-full border border-[#2a2a2a] px-2.5 py-1 font-mono text-[12px] text-text">{r.me.rank ? `#${r.me.rank} on the board` : "not on the board yet"}</span>
-                <span className="rounded-full border border-leaf/40 bg-leaf/10 px-2.5 py-1 font-mono text-[12px] text-leaf">{`×${myMult} tier bonus`}</span>
-              </div>
+                <span className="rounded-full border border-[#2a2a2a] px-2.5 py-1 font-mono text-[12px] text-text">{r.me.rank ? `#${r.me.rank} on the board` : "not on the board yet"}</span>              </div>
               <div className="mt-5">
                 <div className="flex justify-between font-mono text-[12px] text-muted">
                   <span>Entry to the draw</span>
@@ -335,8 +336,56 @@ export function RewardsBoard() {
         )}
       </section>
 
-      {/* the board */}
+      {/* the board: this week, or any closed week with what was paid and the transaction */}
       <section aria-label="This week's board" className={cx(card, "overflow-hidden")}>
+        <div role="tablist" aria-label="Week" className="flex flex-wrap gap-1.5 border-b border-[#222] px-6 pt-4">
+          {[{ id: r.week, label: `${weekName(r.week).split(" · ")[0]} · now` }, ...(r.history ?? []).map((h) => ({ id: h.week, label: weekName(h.week) }))].map((t) => (
+            <button key={t.id} type="button" role="tab" aria-selected={view === t.id} onClick={() => setView(t.id)} className={cx("-mb-px rounded-t-lg border border-b-0 px-3.5 py-2 text-[13px] transition-colors", view === t.id ? "border-[#2a2a2a] bg-[#141414] text-text" : "border-transparent text-muted hover:text-text")}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {(() => {
+          const h = (r.history ?? []).find((x) => x.week === view);
+          if (!h) return null;
+          return (
+            <div>
+              <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#222] px-6 py-4">
+                <p className="text-[18px] font-semibold text-text">{`Paid · ${weekName(h.week)}`}</p>
+                <span className="font-mono text-[12px] text-muted">{`pool ${h.pool.toLocaleString("en-US")} $CORBEL`}</span>
+              </header>
+              <table className="w-full text-left text-[14px]">
+                <tbody>
+                  {h.winners.map((w) => (
+                    <tr key={w.who} className="border-b border-[#1c1c1c]">
+                      <td className="px-6 py-3 text-muted">{w.place}</td>
+                      <td className="px-6 py-3 font-mono text-text">{w.who}</td>
+                      <td className="px-6 py-3 font-mono tabular-nums text-muted">{`${w.pts} pts`}</td>
+                      <td className="px-6 py-3 text-right font-mono tabular-nums text-[#e3b341]">{`${w.prize.toLocaleString("en-US")} $CORBEL`}</td>
+                    </tr>
+                  ))}
+                  {h.burned > 0 && (
+                    <tr className="border-b border-[#1c1c1c]">
+                      <td className="px-6 py-3 text-muted">Burned</td>
+                      <td colSpan={2} className="px-6 py-3 text-[13px] text-muted">{h.note}</td>
+                      <td className="px-6 py-3 text-right font-mono tabular-nums text-flesh">{`${h.burned.toLocaleString("en-US")} $CORBEL`}</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+              <p className="flex flex-wrap gap-2 px-6 py-4">
+                <a href={`https://robinhoodchain.blockscout.com/tx/${h.tx}`} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-xl border border-[#2a2a2a] px-3.5 text-[13px] text-text hover:border-leaf">
+                  The payout transaction ↗
+                </a>
+                <a href={h.lock} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-xl border border-[#2a2a2a] px-3.5 text-[13px] text-text hover:border-leaf">
+                  The week&apos;s lock ↗
+                </a>
+              </p>
+            </div>
+          );
+        })()}
+        {view === r.week && (
+        <>
         <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#222] px-6 py-4">
           <p className="text-[18px] font-semibold text-text">{`Board · ${weekName(r.week)}`}</p>
           <span className="font-mono text-[12px] text-muted">{`${r.board.length} ${r.board.length === 1 ? "person" : "people"} · ${r.eligible} in the draw`}</span>
@@ -374,6 +423,8 @@ export function RewardsBoard() {
             </table>
           </div>
         )}
+        </>
+        )}
       </section>
 
       <BoardProof week={r.week} myId={r.me?.id ?? null} />
@@ -405,12 +456,6 @@ export function RewardsBoard() {
                 <i className="h-2 w-2 rounded-full bg-[var(--tone)]" />
                 {b.label}
               </button>
-            ))}
-          </div>
-          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 font-mono text-[12px] text-muted">
-            <span>Holders earn more:</span>
-            {Object.entries(r.mult).map(([k, v]) => (
-              <span key={k} className={cx("rounded-md border px-2 py-0.5", v === myMult && r.me ? "border-leaf/50 text-leaf" : "border-[#262626] text-text")}>{`${TIER_NAME[k] ?? k} ×${v}`}</span>
             ))}
           </div>
         </header>
@@ -450,7 +495,7 @@ export function RewardsBoard() {
                 <th scope="col" className="px-3 py-2.5 font-normal">Effort</th>
                 <th scope="col" className="px-3 py-2.5 text-right font-normal">Points</th>
                 <th scope="col" className="px-3 py-2.5 text-right font-normal">Times a day</th>
-                <th scope="col" className="px-3 py-2.5 text-right font-normal">{r.me ? `Max a day ×${myMult}` : "Max a day"}</th>
+                <th scope="col" className="px-3 py-2.5 text-right font-normal">Max a day</th>
                 <th scope="col" className="py-2.5 pl-3 pr-6 font-normal">{r.me ? "Today" : ""}</th>
               </tr>
             </thead>
@@ -480,7 +525,7 @@ export function RewardsBoard() {
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[var(--tone)]">{a.pts}</td>
                     <td className="px-3 py-2.5 text-right font-mono tabular-nums text-muted">{`${a.cap}×`}</td>
-                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-text">{(a.pts * a.cap * myMult).toLocaleString("en-US")}</td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums text-text">{(a.pts * a.cap).toLocaleString("en-US")}</td>
                     <td className="py-2.5 pl-3 pr-6">
                       {r.me && !a.soon && (
                         <span className="flex items-center gap-2">

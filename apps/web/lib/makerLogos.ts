@@ -12,7 +12,7 @@ export const MAKER_DOMAINS: Record<string, string> = {
   meta: "meta.ai",
   mistralai: "mistral.ai",
   qwen: "qwen.ai",
-  moonshotai: "kimi.com",
+  moonshotai: "moonshot.ai",
   "z-ai": "z.ai",
   nvidia: "nvidia.com",
   cohere: "cohere.com",
@@ -36,4 +36,44 @@ export const MAKER_DOMAINS: Record<string, string> = {
   magnific: "magnific.ai",
   suno: "suno.com",
   elevenlabs: "elevenlabs.io",
+  sand: "sand.ai",
+  clarity: "clarityai.co",
 };
+
+/**
+ * Model names the catalogues give as the maker ("kling", "google veo", "chatgpt"...) mapped to the maker whose icon
+ * they carry, so every model in a list shows its maker's icon.
+ */
+export const MAKER_ALIAS: Record<string, string> = {
+  claude: "anthropic",
+  chatgpt: "openai",
+  "gpt image": "openai",
+  gemini: "google",
+  "google veo": "google",
+  "nano banana": "google",
+  grok: "x-ai",
+  "grok imagine": "x-ai",
+  kimi: "moonshotai",
+  "zhipu ai": "z-ai",
+  kling: "kuaishou",
+  seedance: "bytedance",
+  seedream: "bytedance",
+  "hailuo minimax": "minimax",
+  hailuo: "minimax",
+  flux: "black-forest-labs",
+  "flux 3 video": "black-forest-labs",
+  wan: "alibaba",
+  "wan video": "alibaba",
+  happyhorse: "alibaba",
+  "runway frames": "runway",
+  "higgsfield soul": "higgsfield",
+  "topaz astra": "topaz",
+  "topaz ai": "topaz",
+  "sand magi-2": "sand",
+};
+/** The key of the icon a maker name carries, or null when there is none. */
+export function logoKey(maker: string): string | null {
+  const m = maker.toLowerCase().trim();
+  const k = MAKER_ALIAS[m] ?? m;
+  return k in MAKER_DOMAINS ? k : null;
+}

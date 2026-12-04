@@ -1,4 +1,5 @@
-import { isSecure, sameOrigin, sessionCookie, verifySignIn } from "@/lib/auth";
+import { hostName, isSecure, readCookie, sameOrigin, sessionCookie, verifySignIn } from "@/lib/auth";
+import { bindInvite } from "@/lib/credits";
 import { signedIn } from "@/lib/stats";
 import { guardWait } from "@/lib/guard";
 import { deviceCookie, noteVisit, startLinker } from "@/lib/sybil";
@@ -24,6 +25,14 @@ export async function POST(req: Request) {
     h.append("set-cookie", sessionCookie(r.address, isSecure(req)));
     const dev = deviceCookie(req, isSecure(req));
     if (dev) h.append("set-cookie", dev);
+    // an invite link was opened before: tie this wallet to the holder once (refused for old, holder or linked wallets)
+    const inv = readCookie(req, hostName("corbel_inv", isSecure(req)));
+    if (inv) {
+      try {
+        bindInvite(r.address, inv);
+      } catch {}
+      h.append("set-cookie", `${hostName("corbel_inv", isSecure(req))}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isSecure(req) ? "; Secure" : ""}`);
+    }
     return Response.json({ address: r.address }, { headers: h });
   } finally {
     g.release();

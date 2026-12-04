@@ -4,12 +4,16 @@
  * Wallet · Report: what an address traded, what each trade was worth at the time, its gas, its result per token, and
  * the same rows as a file for an accountant. Read from the chain; a value that could not be read is left empty.
  */
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useMemo, useRef, useState } from "react";
+import { Delegation } from "./Delegation";
+import { PaperHands } from "./PaperHands";
+import { PaperBoard } from "./PaperBoard";
 import { cx } from "@corbel/ui";
 import type { ReportKind, ReportRow, WalletReport as Report } from "@corbel/data/chain";
 import { isCopy, taxCsv } from "@/lib/taxCsv";
 import { Instrument, Led, Readout, Seg, short } from "./kit";
-import { WalletPick } from "./WalletPick";
+import { InDesk, WalletPick } from "./WalletPick";
+import { TokenAvatar } from "./TokenAvatar";
 
 const SCAN = "https://robinhoodchain.blockscout.com";
 const NAME: Record<ReportKind, string> = { buy: "Buy", sell: "Sell", swap: "Swap", liquidity: "Liquidity", in: "Received", out: "Sent" };
@@ -68,15 +72,19 @@ function Days({ rows }: { rows: ReportRow[] }) {
 }
 
 export function WalletReport() {
+  // inside the desk the press-to-start panel already says the report is public
+  const desk = useContext(InDesk);
   const [r, setR] = useState<Report | null>(null);
   const [step, setStep] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const [view, setView] = useState<"trades" | "all">("trades");
   const turn = useRef(0);
+  const [who, setWho] = useState<string | null>(null);
 
   const read = useCallback(async (a: string) => {
     const me = ++turn.current;
+    setWho(a);
     setR(null);
     setErr(null);
     setAll(false);
@@ -107,7 +115,7 @@ export function WalletReport() {
 
   function save() {
     if (!r) return;
-    const url = URL.createObjectURL(new Blob([taxCsv(r.rows)], { type: "text/csv;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob([taxCsv(r.rows, (r as { chain?: string }).chain === "elysium" ? "elysium" : "robinhood")], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `corbel-trades-${r.address.slice(2, 8)}.csv`;
@@ -126,7 +134,11 @@ export function WalletReport() {
       status={r ? <Led tone="on" label={`Block ${Number(r.head).toLocaleString("en-US")}`} /> : undefined}
       foot={<span>Tokens it holds, tokens it ever approved through Permit2 and tokens it moved in the last day are read from their first block. A token bought and sold out earlier without Permit2 can be missing, so compare with your own records. A sale&apos;s value is before any interface fee. This is data, not tax advice.</span>}
     >
-      <div className="py-4"><WalletPick onPick={pick} busy={!!step} cta="Build report" /></div>
+      <div className="py-4">
+        <WalletPick onPick={pick} busy={!!step} cta="Build report" ask="About five minutes. Every report on Robinhood Chain joins the public Paper hands board below, with the wallet and its sales at today's price." />
+        {!desk && <p className="mt-2 text-[12.5px] text-muted">Every report on Robinhood Chain joins the public Paper hands board below. It shows the wallet and its sales at today&apos;s price.</p>}
+      </div>
+      <Delegation address={who} />
       {step && <p className="caret px-5 pb-5 font-mono text-[13px] text-muted">{step}</p>}
       {err && <p className="px-5 pb-5 text-[14px] text-flesh">{err}</p>}
       {!r && !step && !err && <p className="px-5 pb-5 text-[14px] text-muted">Every trade with its value at that moment, the gas paid, the result per token, and one file with all of it. A report takes about five minutes: leave the page open, or come back, it will be ready.</p>}
@@ -137,30 +149,68 @@ export function WalletReport() {
             <Readout label="Bought" value={usd(r.totals.spentUsd)} sub={`${r.totals.buys} buys`} />
             <Readout label="Sold" value={usd(r.totals.receivedUsd)} sub={`${r.totals.sells} sells`} />
             <Readout label="Result of what was sold" value={usd(r.totals.realizedUsd)} sub="average cost, known only" tone={r.totals.realizedUsd > 0 ? "good" : r.totals.realizedUsd < 0 ? "bad" : undefined} />
-            <Readout label="Gas paid" value={usd(r.totals.gasUsd)} sub={`${num(r.totals.gasEth)} ETH, transactions found`} />
+            <Readout label="Gas paid" value={usd(r.totals.gasUsd)} sub={`${num(r.totals.gasEth)} ${(r as { chain?: string }).chain === "elysium" ? "HYPE" : "ETH"}, transactions found`} />
           </div>
           <Days rows={r.rows} />
+          {(r as { chain?: string }).chain !== "elysium" && <PaperHands rows={r.rows} />}
           {r.tokens.length > 0 && (
-            <div className="overflow-x-auto bg-bg">
-              <table className="w-full min-w-[680px] border-collapse text-left text-[14px]">
+            <div className="overflow-x-auto bg-bg px-3 py-3">
+              <table className="wd-rows min-w-[760px]">
                 <thead>
-                  <tr className="border-b border-line text-[12px] uppercase tracking-[0.08em] text-muted">
-                    {["Token", "Buys / sells", "Paid", "Got back", "Result", "Holds now"].map((h, i) => <th key={h} scope="col" className={cx("px-4 py-2.5 font-normal", i > 0 && "text-right")}>{h}</th>)}
+                  <tr>
+                    {["Token", "Paid → got back", "Trades", "Result", "Holds now"].map((h, i) => <th key={h} scope="col" className={cx(i > 1 && "text-right")}>{h}</th>)}
                   </tr>
                 </thead>
                 <tbody>
-                  {r.tokens.slice(0, 20).map((t) => (
-                    <tr key={t.token} className="border-b border-line last:border-0">
-                      <th scope="row" className="px-4 py-2.5 font-semibold text-text"><a href={`/app/trust/check?q=${t.token}`} className="underline-offset-4 hover:underline">{t.symbol}</a><span className="ml-2 font-mono text-[12px] font-normal text-muted">{short(t.token)}</span></th>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-text">{`${t.buys} / ${t.sells}`}</td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-text">{usd(t.spentUsd)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-text">{usd(t.receivedUsd)}</td>
-                      <td className={cx("px-4 py-2.5 text-right font-mono tabular-nums", t.realizedUsd === null ? "text-muted" : t.realizedUsd > 0 ? "text-leaf" : t.realizedUsd < 0 ? "text-flesh" : "text-muted")}>{t.sells === 0 ? "not sold" : t.realizedUsd === null ? "cost unknown" : usd(t.realizedUsd)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-text">{t.held ? num(t.held) : "—"}</td>
-                    </tr>
-                  ))}
+                  {r.tokens.slice(0, 20).map((t) => {
+                    const top = Math.max(1e-9, t.spentUsd ?? 0, t.receivedUsd ?? 0);
+                    return (
+                      <tr key={t.token}>
+                        <td>
+                          <span className="flex items-center gap-2.5">
+                            <TokenAvatar address={t.token} symbol={t.symbol} size={30} />
+                            <span className="min-w-0">
+                              <a href={`/app/trust/check?q=${t.token}`} className="block font-medium text-text hover:underline">{t.symbol}</a>
+                              <span className="sub font-mono">{short(t.token)}</span>
+                            </span>
+                          </span>
+                        </td>
+                        <td className="min-w-[12rem]">
+                          <span className="flex items-baseline justify-between gap-3 font-mono text-[12.5px]">
+                            <span className="text-text">{usd(t.spentUsd)}</span>
+                            <span className="text-(--stx-muted)">{usd(t.receivedUsd)}</span>
+                          </span>
+                          <span className="mt-1.5 grid gap-1">
+                            <span className="wd-bar"><i style={{ width: `${((t.spentUsd ?? 0) / top) * 100}%`, background: "#ff7aa8" }} /></span>
+                            <span className="wd-bar"><i style={{ width: `${((t.receivedUsd ?? 0) / top) * 100}%`, background: "#8f9bff" }} /></span>
+                          </span>
+                        </td>
+                        <td className="num">
+                          {`${t.buys} / ${t.sells}`}
+                          <span className="sub">buys / sells</span>
+                        </td>
+                        <td className="num">
+                          {t.sells === 0 ? (
+                            <span className="wd-tag" data-tone="dim">not sold</span>
+                          ) : t.realizedUsd === null ? (
+                            <span className="wd-tag" data-tone="dim">cost unknown</span>
+                          ) : (
+                            <span className="wd-tag" data-tone={t.realizedUsd > 0 ? "good" : t.realizedUsd < 0 ? "bad" : "dim"}>{`${t.realizedUsd > 0 ? "+" : ""}${usd(t.realizedUsd)}`}</span>
+                          )}
+                        </td>
+                        <td className="num">
+                          {t.held ? num(t.held) : "—"}
+                          <span className="sub">{t.held ? "still held" : "all gone"}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
+              <p className="mt-2 flex gap-4 px-1 text-[11.5px] text-(--stx-muted)">
+                <span><i className="mr-1.5 inline-block h-1.5 w-3 rounded-full bg-[#ff7aa8] align-middle" />paid</span>
+                <span><i className="mr-1.5 inline-block h-1.5 w-3 rounded-full bg-[#8f9bff] align-middle" />got back</span>
+              </p>
             </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-3 bg-bg px-4 py-4">
@@ -181,8 +231,8 @@ export function WalletReport() {
                 {shown.map((x, i) => (
                   <tr key={`${x.tx}${x.token}${i}`} className="border-b border-line last:border-0">
                     <td className="whitespace-nowrap px-4 py-2 font-mono text-muted"><a href={`${SCAN}/tx/${x.tx}`} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">{when(x.at)} ↗</a></td>
-                    <td className={cx("px-4 py-2", x.kind === "buy" ? "text-leaf" : x.kind === "sell" ? "text-flesh" : "text-text")}>{NAME[x.kind]}</td>
-                    <td className="whitespace-nowrap px-4 py-2 text-right font-mono tabular-nums text-text">{`${x.amount > 0 ? "+" : "−"}${num(Math.abs(x.amount))} ${x.symbol}`}{isCopy(x.symbol, x.token) && <span className="ml-2 rounded border border-amber/50 bg-amber/10 px-1.5 py-px text-[10.5px] uppercase tracking-[0.06em] text-amber">copy</span>}</td>
+                    <td className="px-4 py-2"><span className="wd-tag" data-tone={x.kind === "buy" ? "good" : x.kind === "sell" ? "bad" : x.kind === "liquidity" ? "info" : "dim"}>{NAME[x.kind]}</span></td>
+                    <td className="whitespace-nowrap px-4 py-2 text-right font-mono tabular-nums text-text"><TokenAvatar address={x.token} symbol={x.symbol} size={16} className="mr-1.5 inline-block align-[-3px]" />{`${x.amount > 0 ? "+" : "−"}${num(Math.abs(x.amount))} ${x.symbol}`}{isCopy(x.symbol, x.token) && <span className="ml-2 rounded border border-amber/50 bg-amber/10 px-1.5 py-px text-[10.5px] uppercase tracking-[0.06em] text-amber">copy</span>}</td>
                     <td className="whitespace-nowrap px-4 py-2 text-right font-mono tabular-nums text-muted">{x.counter ? `${num(x.counter.amount)} ${x.counter.symbol}` : "—"}</td>
                     <td className="px-4 py-2 text-right font-mono tabular-nums text-text">{x.usd === null ? "—" : usd(x.usd)}</td>
                     <td className="px-4 py-2 text-right font-mono tabular-nums text-muted">{x.gasUsd === null ? "—" : x.gasUsd < 0.01 ? "<$0.01" : usd(x.gasUsd)}</td>
@@ -194,6 +244,7 @@ export function WalletReport() {
           {list.length > 25 && <button type="button" onClick={() => setAll((v) => !v)} className="w-full bg-bg px-4 py-3 text-[13.5px] text-muted hover:text-text">{all ? "Show the newest only" : `Show all ${list.length}`}</button>}
         </div>
       )}
+      <PaperBoard onOpen={pick} refresh={r} />
     </Instrument>
   );
 }

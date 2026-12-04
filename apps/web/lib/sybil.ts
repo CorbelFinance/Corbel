@@ -3,7 +3,7 @@
  *  - on-chain signals, read from the Corbel token's own transfer logs: coins sent between wallets we saw, one sender
  *    feeding several of them, several of them sending to one place, buys of near-equal size minutes apart, and (when
  *    an explorer key is set) a shared first gas funder;
- *  - traffic signals: a salted hash of the visitor's IP and a device mark, kept 24 hours, the salt changing every day
+ *  - traffic signals: a salted hash of the visitor's IP and a device mark, the salt changing every day
  *    so hashes never join across days; the IP itself is never stored. A signal counts only on a mass pattern (4+
  *    wallets on one IP or device in a day, 10+ for an anonymity-network exit, which many people share);
  *  - a group needs 3+ wallets and 2+ kinds of signal to share one limit; traffic alone only marks it suspect (text
@@ -13,6 +13,7 @@
  * The linker runs every 15 minutes in the server process.
  */
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import { runsJobs } from "@/lib/role";
 import { getClient } from "@corbel/data/chain";
 import { store } from "./store";
 import { briefModel, modelsReady } from "./compute";
@@ -28,6 +29,7 @@ export const sybilDb = () =>
     `CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
      CREATE TABLE IF NOT EXISTS seen (addr TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS traffic (day TEXT NOT NULL, addr TEXT NOT NULL, kind TEXT NOT NULL, h TEXT NOT NULL, anon INTEGER NOT NULL, PRIMARY KEY (day, addr, kind, h));
+     CREATE TABLE IF NOT EXISTS agent (day TEXT NOT NULL, addr TEXT NOT NULL, ua TEXT NOT NULL, PRIMARY KEY (day, addr, ua));
      CREATE TABLE IF NOT EXISTS xfer (tx TEXT NOT NULL, li INTEGER NOT NULL, block INTEGER NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL, val REAL NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (tx, li));
      CREATE INDEX IF NOT EXISTS xfer_dst ON xfer (dst);
      CREATE INDEX IF NOT EXISTS xfer_src ON xfer (src);
@@ -88,8 +90,11 @@ export function noteVisit(req: Request, address: string) {
   const put = d.prepare("INSERT OR IGNORE INTO traffic (day, addr, kind, h, anon) VALUES (?, ?, ?, ?, ?)");
   if (ip) put.run(today, a, "ip", H(today, ip), st.anon.has(ip) ? 1 : 0);
   if (dev) put.run(today, a, "device", H(today, dev), 0);
-  // 24 hours: today and yesterday, nothing older
-  d.prepare("DELETE FROM traffic WHERE day < ?").run(day(now - 86_400_000));
+  const ua = (req.headers.get("user-agent") ?? "").slice(0, 300);
+  if (ua) d.prepare("INSERT OR IGNORE INTO agent (day, addr, ua) VALUES (?, ?, ?)").run(today, a, ua);
+  const keep = day(now - 8 * 86_400_000);
+  d.prepare("DELETE FROM traffic WHERE day < ?").run(keep);
+  d.prepare("DELETE FROM agent WHERE day < ?").run(keep);
 }
 
 // ---------------------------------------------------------------- chain reads
@@ -406,6 +411,7 @@ export function decide(admin: string, action: string, gid: string, note: string,
 
 /** Starts the 15-minute linker once per server process. */
 export function startLinker() {
+  if (!runsJobs()) return; // a web process leaves this to the worker (lib/role)
   if (st.timer || process.env.CHAIN_READS === "0") return;
   st.timer = setInterval(() => void linkPass(), EVERY);
   st.timer.unref?.();

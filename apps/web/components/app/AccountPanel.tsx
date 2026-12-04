@@ -29,7 +29,7 @@ export function AccountPanel() {
   const [label, setLabel] = useState("");
   const [err, setErr] = useState<string | null>(null);
 
-  // live readings for each saved item, three at a time (the API is rate-limited per visitor)
+  // live readings for each saved item, one after another (the API is rate-limited per visitor)
   useEffect(() => {
     if (!items?.length) return;
     let alive = true;
@@ -38,7 +38,12 @@ export function AccountPanel() {
       const v: Live = {};
       try {
         if (it.kind === "token") {
-          const tr = await fetch(`/api/token?q=${it.value}`);
+          // over the per-visitor limit: wait what the server asks, once (2026-11-30: part of the board got 429)
+          let tr = await fetch(`/api/token?q=${it.value}&auto=1`);
+          if (tr.status === 429) {
+            await new Promise((ok) => setTimeout(ok, Math.min(10, Number(tr.headers.get("retry-after")) || 3) * 1000));
+            tr = await fetch(`/api/token?q=${it.value}&auto=1`);
+          }
           if (tr.ok) {
             const j = (await tr.json()) as { checks?: { result: string }[] };
             const c = j.checks ?? [];
@@ -63,7 +68,10 @@ export function AccountPanel() {
       if (alive) setLive((m) => ({ ...m, [it.value]: v }));
     };
     void (async () => {
-      for (let i = 0; i < todo.length; i += 3) await Promise.all(todo.slice(i, i + 3).map(one));
+      for (const it of todo) {
+        if (!alive) break;
+        await one(it);
+      }
     })();
     return () => {
       alive = false;
@@ -73,6 +81,8 @@ export function AccountPanel() {
 
   const add = async () => {
     setErr(null);
+    // an empty field is said at once, never sent (2026-11-30: a silent 400)
+    if (!value.trim()) return setErr(kind === "address" ? "Paste a wallet address first." : "Paste a token address first.");
     const r = await fetch("/api/account/watch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, value: value.trim(), label }) });
     const j = (await r.json()) as { items?: Item[]; error?: string };
     if (!r.ok) return setErr(j.error ?? "Could not add it.");
@@ -88,6 +98,53 @@ export function AccountPanel() {
 
   const signedIn = !!auth.address;
 
+  // roadmap "A board from one sentence": say what to watch, see the plan, add it; every add can be undone
+  const [say, setSay] = useState("");
+  const [plan, setPlan] = useState<{ kind: "token" | "address"; value: string; label: string; why: string }[] | null>(null);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [skipped, setSkipped] = useState<{ ticker: string; why: string }[]>([]);
+  const [lastAdded, setLastAdded] = useState<string[]>([]);
+  const makePlan = async () => {
+    if (say.trim().length < 4) return setErr("Write what you want to watch, in a few words.");
+    setErr(null);
+    setPlanBusy(true);
+    try {
+      const r = await fetch("/api/account/board-plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sentence: say }) });
+      const j = (await r.json().catch(() => ({}))) as { items?: { kind: "token" | "address"; value: string; label: string; why: string }[]; skipped?: { ticker: string; why: string }[]; error?: string };
+      if (!r.ok || !j.items) return setErr(j.error ?? "The planner did not answer.");
+      setPlan(j.items.filter((x) => !(items ?? []).some((i) => i.value.toLowerCase() === x.value)));
+      setSkipped(j.skipped ?? []);
+    } catch {
+      setErr("The planner did not answer. Try again in a minute.");
+    } finally {
+      setPlanBusy(false);
+    }
+  };
+  const addPlan = async () => {
+    if (!plan?.length) return;
+    const done: string[] = [];
+    let last: Item[] | null = null;
+    for (const x of plan) {
+      const r = await fetch("/api/account/watch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: x.kind, value: x.value, label: x.label }) });
+      if (r.ok) {
+        done.push(x.value);
+        last = ((await r.json().catch(() => ({}))) as { items?: Item[] }).items ?? last;
+      }
+    }
+    if (last) setItems(last);
+    setLastAdded(done);
+    setPlan(null);
+    setSay("");
+  };
+  const undoPlan = async () => {
+    for (const v of lastAdded) await fetch(`/api/account/watch?value=${v}`, { method: "DELETE" });
+    const r = await fetch("/api/account/watch", { cache: "no-store" });
+    if (r.ok) setItems(((await r.json()) as { items: Item[] }).items);
+    setLastAdded([]);
+  };
+
+  // before any wallet is linked the cabinet above already asks for one: this list has nothing to add yet
+  if (auth.ready && !signedIn && !linked) return null;
   return (
     <Instrument
       code="A-00"
@@ -121,6 +178,51 @@ export function AccountPanel() {
               Add
             </button>
           </form>
+          <form
+            className="flex flex-wrap items-center gap-2 border-b border-line p-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void makePlan();
+            }}
+          >
+            <input value={say} onChange={(e) => setSay(e.target.value)} maxLength={300} placeholder="Or say it: the three busiest stock tokens, CORBEL and my wallet" aria-label="Describe your board" className="h-10 min-w-0 flex-1 border border-line bg-bg px-3 text-sm text-text" />
+            <button type="submit" disabled={planBusy} className="ibtn h-10 px-5 disabled:opacity-60">
+              {planBusy ? "Planning…" : "Plan my board"}
+            </button>
+          </form>
+          {plan && (
+            <div className="border-b border-line p-4">
+              {skipped.map((x) => (
+                <p key={x.ticker} className="mb-2 text-[13px] text-amber">{`Left out ${x.ticker}: ${x.why}.`}</p>
+              ))}
+              {plan.length === 0 ? (
+                <p className="text-[13.5px] text-muted">Nothing new to add for that sentence: try naming tokens, stock tickers or a wallet.</p>
+              ) : (
+                <>
+                  <ul className="space-y-1.5">
+                    {plan.map((x) => (
+                      <li key={x.value} className="flex flex-wrap items-baseline gap-2 text-[13.5px]">
+                        <span className="font-mono text-leaf">{x.kind === "address" ? "wallet" : "token"}</span>
+                        <span className="text-text">{x.label}</span>
+                        <span className="font-mono text-[12px] text-muted">{short(x.value)}</span>
+                        <span className="text-[12.5px] text-muted">{x.why}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="mt-3 flex gap-2">
+                    <button type="button" onClick={() => void addPlan()} className="ibtn h-9 px-4">{`Add ${plan.length} to my board`}</button>
+                    <button type="button" onClick={() => setPlan(null)} className="h-9 border border-line px-4 text-[13px] text-muted hover:text-text">Cancel</button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+          {lastAdded.length > 0 && (
+            <p className="flex items-center gap-3 border-b border-line px-4 py-2.5 text-[13px] text-muted">
+              {`Added ${lastAdded.length} from your sentence.`}
+              <button type="button" onClick={() => void undoPlan()} className="font-mono text-[12.5px] text-leaf hover:underline">Undo</button>
+            </p>
+          )}
           {err && <p className="border-b border-line bg-flesh-deep/50 px-4 py-2.5 text-sm text-text">{err}</p>}
           {items === null ? (
             <Idle className="min-h-24">Loading your list…</Idle>

@@ -86,7 +86,7 @@ export function Platform() {
       .then((r) => (r.status === 200 ? r.json() : null))
       .then((j: { rows?: { symbol: string; apr: number | null }[] } | null) => j?.rows && put({ pools: j.rows.filter((r) => r.apr).sort((a, b) => (b.apr ?? 0) - (a.apr ?? 0)).slice(0, 3).map((r) => ({ s: r.symbol, apr: r.apr ?? 0 })) }))
       .catch(() => undefined);
-    fetch("/api/mandate?log")
+    fetch("/api/mandate?log&auto=1")
       .then((r) => r.json())
       .then((j: { totals?: { runs: number; traded: number; stopped: number } }) => j.totals && put({ agents: j.totals }))
       .catch(() => undefined);

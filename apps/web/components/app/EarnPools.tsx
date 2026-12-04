@@ -378,7 +378,7 @@ export function EarnPools() {
                 <Link href={`/app/trade/check?q=${r.token}`} className="font-medium text-[13px] uppercase tracking-[0.08em] text-ui underline decoration-ui/30 underline-offset-4 hover:decoration-ui">
                   Check →
                 </Link>
-                <a href={`https://robinhoodchain.blockscout.com/address/${r.pair}`} target="_blank" rel="noreferrer" className="font-medium text-[13px] uppercase tracking-[0.08em] text-muted hover:text-text">
+                <a href={`${typeof document !== "undefined" && document.cookie.includes("corbel_net=elysium") ? "https://elysium.kinetiq.xyz/explorer" : "https://robinhoodchain.blockscout.com"}/address/${r.pair}`} target="_blank" rel="noreferrer" className="font-medium text-[13px] uppercase tracking-[0.08em] text-muted hover:text-text">
                   Pool ↗
                 </a>
               </div>

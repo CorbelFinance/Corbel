@@ -8,13 +8,15 @@
  * our machines the record does not know (a crash can never leave one running).
  */
 import { createHash, randomBytes } from "node:crypto";
-import { GPU_FREE, GPU_PAID } from "@corbel/config";
+import { runsJobs } from "@/lib/role";
+import { GPU_FREE, GPU_GUARD, GPU_MODEL, GPU_PAID, type GpuPriority } from "@corbel/config";
 import { getClient } from "@corbel/data/chain";
 import { gpuProvider, type GpuMachine } from "./gpuProvider";
 import { balance as creditBalance, charge, creditsOpen, settle } from "./credits";
 import { store } from "./store";
 import { tierOf } from "./tiers";
 import { markupOf } from "./markup";
+import { normPriorities, paidChoice, paidChoices, type PaidChoice } from "./gpuCatalog";
 
 /** Free GPU minutes a day for this wallet, by its tier (Plus 10, Full 30, Core 60; none below). */
 export const freeMinutes = (owner: string) => tierOf(owner)?.gpuMinutes ?? 0;
@@ -35,6 +37,15 @@ const db = () => {
       // paid rentals: what was reserved from Credits at the start; the unused part goes back when it stops
       "ALTER TABLE rentals ADD COLUMN paid INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE rentals ADD COLUMN reserve REAL NOT NULL DEFAULT 0",
+      // the card's label and cloud for paid rentals from the full list, and the model a "model" rental serves
+      "ALTER TABLE rentals ADD COLUMN label TEXT",
+      "ALTER TABLE rentals ADD COLUMN cloud TEXT",
+      "ALTER TABLE rentals ADD COLUMN model TEXT",
+      // abuse guard: when the GPU was first seen near full load with nobody on the link
+      "ALTER TABLE rentals ADD COLUMN busy_since INTEGER",
+      "CREATE TABLE IF NOT EXISTS prefs (owner TEXT PRIMARY KEY, priorities TEXT NOT NULL, at INTEGER NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS blocks (owner TEXT PRIMARY KEY, at INTEGER NOT NULL, why TEXT NOT NULL)",
+      "CREATE TABLE IF NOT EXISTS strikes (owner TEXT NOT NULL, rental TEXT NOT NULL, at INTEGER NOT NULL, why TEXT NOT NULL)",
     ])
       try {
         d.exec(sql);
@@ -54,7 +65,12 @@ const openDb = () =>
      CREATE INDEX IF NOT EXISTS rental_events_r ON rental_events (rental, at);
      CREATE TABLE IF NOT EXISTS bookings (owner TEXT PRIMARY KEY, gpu TEXT NOT NULL, at INTEGER NOT NULL, made INTEGER NOT NULL, status TEXT NOT NULL, note TEXT);`,
   );
-const appOf = (id: string | undefined) => GPU_FREE.apps.find((a) => a.id === id) ?? GPU_FREE.apps[0]!;
+/** Host a model: paid only, one Hugging Face model behind a private address with a key. */
+const MODEL_APP = { id: "model", label: "Host a model", app: "vLLM", line: "A Hugging Face model as a private API (OpenAI format). It stops after 15 quiet minutes." } as const;
+const APPS = [...GPU_FREE.apps, MODEL_APP] as const;
+const appOf = (id: string | undefined) => APPS.find((a) => a.id === id) ?? GPU_FREE.apps[0]!;
+/** A Hugging Face model id: owner/name. */
+const HF = /^[A-Za-z0-9][\w.-]{0,95}\/[\w.-]{1,95}$/;
 
 // ---------------------------------------------------------------- the rental's own log (a receipt with chain blocks)
 
@@ -71,7 +87,7 @@ async function note(rental: string, step: string) {
 }
 const eventsOf = (rental: string) => (db()?.prepare("SELECT at, step, block FROM rental_events WHERE rental = ? ORDER BY at").all(rental) ?? []) as { at: number; step: string; block: number | null }[];
 
-type Row = { id: string; owner: string; gpu: string; app?: string; paid?: number; reserve?: number; pod: string | null; hourly: number; started: number; ends: number; stopped: number | null; status: string; token: string; pass: string; day: string };
+type Row = { id: string; owner: string; gpu: string; app?: string; paid?: number; reserve?: number; label?: string | null; cloud?: string | null; model?: string | null; busy_since?: number | null; pod: string | null; hourly: number; started: number; ends: number; stopped: number | null; status: string; token: string; pass: string; day: string };
 const today = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
 /** Set up on this server: a provider module and a machine image. */
 const configured = () => !!(process.env.GPU_ADAPTER && process.env.GPU_IMAGE);
@@ -84,7 +100,18 @@ const blocked = (o: string) =>
     .toLowerCase()
     .split(",")
     .map((x) => x.trim())
-    .includes(o);
+    .includes(o) || !!db()?.prepare("SELECT 1 FROM blocks WHERE owner = ?").get(o);
+
+/** The wallet's rental priorities, most important first. */
+export function prioritiesOf(owner: string | null): GpuPriority[] {
+  const r = owner ? (db()?.prepare("SELECT priorities FROM prefs WHERE owner = ?").get(owner.toLowerCase()) as { priorities: string } | undefined) : undefined;
+  return normPriorities(r?.priorities ?? "");
+}
+export function setPriorities(owner: string, order: unknown): GpuPriority[] {
+  const p = normPriorities(order);
+  db()?.prepare("INSERT OR REPLACE INTO prefs (owner, priorities, at) VALUES (?, ?, ?)").run(owner.toLowerCase(), p.join(","), Date.now());
+  return p;
+}
 
 async function provider() {
   const p = await gpuProvider();
@@ -96,7 +123,8 @@ async function provider() {
 export const GPU_RULES = [
   "No mining, no attacks, no scanning or spam, nothing illegal.",
   "One machine at a time; it stops itself when the time is up.",
-  "Every start is recorded against your wallet. A machine that breaks these rules is stopped and the wallet loses free GPU time.",
+  "Keep the link open while you work: a machine nobody has open for 20 minutes stops by itself. Mining and headless jobs are not allowed.",
+  "Every start is recorded against your wallet. A GPU kept near full load while nobody uses it is stopped as mining, and the wallet loses GPU access.",
 ] as const;
 
 // ---------------------------------------------------------------- the record
@@ -126,7 +154,19 @@ export type GpuState = {
   last: { id: string; gpu: string; started: number; stopped: number | null; status: string; steps: { at: number; step: string; block: number | null }[] } | null;
   booking: { gpu: string; at: number; status: string; note: string | null } | null;
   /** paid time from Credits: open or not, the wallet's balance, the times to pick and the price per hour of each GPU */
-  paid: { open: boolean; balance: number | null; minutes: readonly number[]; hourly: Record<string, number> };
+  paid: {
+    open: boolean;
+    balance: number | null;
+    minutes: readonly number[];
+    hourly: Record<string, number>;
+    /** every card open to rent from Credits, in the wallet's priority order, with its price including the markup */
+    choices: { id: string; label: string; vram: number; hourly: number; cloud: "SECURE" | "COMMUNITY"; line: string; stock: string | null }[];
+    priorities: GpuPriority[];
+    cap: number;
+    apps: { id: string; label: string; app: string; line: string }[];
+  };
+  /** the model a running "model" machine serves and its address (OpenAI format, the password is the key) */
+  endpoint: { model: string; url: string | null } | null;
 };
 
 export function gpuState(owner: string | null): GpuState {
@@ -141,7 +181,7 @@ export function gpuState(owner: string | null): GpuState {
     minutesLeft: o ? Math.max(0, Math.floor(freeMinutes(o) - usedMinutes(o))) : null,
     budgetLeft: Math.max(0, Math.round((GPU_FREE.budgetUsdDay - spentToday()) * 100) / 100),
     busy: running().filter((r) => !r.paid).length >= GPU_FREE.maxAtOnce,
-    active: a ? { id: a.id, gpu: GPU_FREE.choices.find((c) => c.id === a.gpu)?.label ?? a.gpu, app: appOf(a.app).label, started: a.started, ends: a.ends, status: a.status, access: a.status === "running" ? gate(a.token) : null, password: a.pass, paid: !!a.paid } : null,
+    active: a ? { id: a.id, gpu: a.label ?? GPU_FREE.choices.find((c) => c.id === a.gpu)?.label ?? a.gpu, app: appOf(a.app).label, started: a.started, ends: a.ends, status: a.status, access: a.status === "running" ? gate(a.token) : null, password: a.pass, paid: !!a.paid } : null,
     last: o ? lastOf(o) : null,
     booking: o ? bookingOf(o) : null,
     paid: {
@@ -149,15 +189,20 @@ export function gpuState(owner: string | null): GpuState {
       balance: o && creditsOpen() ? creditBalance(o).balance : null,
       minutes: GPU_PAID.minutes,
       hourly: Object.fromEntries(GPU_FREE.choices.map((c) => [c.id, Math.round(c.maxHourly * (1 + markupOf(o)) * 100) / 100])),
+      choices: paidChoices(prioritiesOf(o)).map((c) => ({ id: c.id, label: c.label, vram: c.vram, hourly: Math.round(c.maxHourly * (1 + markupOf(o)) * 100) / 100, cloud: c.cloud, line: c.line, stock: c.stock })),
+      priorities: prioritiesOf(o),
+      cap: GPU_PAID.capHourly,
+      apps: APPS.map((x) => ({ ...x })),
     },
+    endpoint: a && a.app === "model" && a.model ? { model: a.model, url: a.status === "running" && process.env.GPU_GATE_URL ? `${process.env.GPU_GATE_URL.replace(/\/$/, "")}/m/${a.token}/v1` : null } : null,
   };
 }
 
-const label = (gpu: string) => GPU_FREE.choices.find((c) => c.id === gpu)?.label ?? gpu;
+const label = (gpu: string, own?: string | null) => own ?? GPU_FREE.choices.find((c) => c.id === gpu)?.label ?? gpu;
 function lastOf(owner: string): GpuState["last"] {
   const r = db()?.prepare("SELECT * FROM rentals WHERE owner = ? ORDER BY started DESC LIMIT 1").get(owner) as Row | undefined;
   if (!r || Date.now() - r.started > 86_400_000) return null;
-  return { id: rentalTag(r.id), gpu: label(r.gpu), started: r.started, stopped: r.stopped, status: r.status, steps: eventsOf(r.id) };
+  return { id: rentalTag(r.id), gpu: label(r.gpu, r.label), started: r.started, stopped: r.stopped, status: r.status, steps: eventsOf(r.id) };
 }
 function bookingOf(owner: string): GpuState["booking"] {
   const b = db()?.prepare("SELECT gpu, at, status, note FROM bookings WHERE owner = ?").get(owner) as { gpu: string; at: number; status: string; note: string | null } | undefined;
@@ -222,28 +267,61 @@ async function startBookings() {
   }
 }
 
-/** Starts a machine for this wallet. Returns an error to show, or null. The caller checks the holder level. */
-export async function startGpu(owner: string, gpuId: string, agreed = false, appId = "code", paid: { minutes: number } | null = null): Promise<string | null> {
+/** A card to start: from the free list (holders' time) or from the full paid list. */
+type Card = { id: string; gpu: string; label: string; maxHourly: number; cloud: "SECURE" | "COMMUNITY" };
+const freeCard = (id: string): Card | null => {
+  const c = GPU_FREE.choices.find((x) => x.id === id);
+  return c ? { id: c.id, gpu: c.gpu, label: c.label, maxHourly: c.maxHourly, cloud: "SECURE" } : null;
+};
+const paidCard = (c: PaidChoice): Card => ({ id: c.id, gpu: c.gpu, label: c.label, maxHourly: c.maxHourly, cloud: c.cloud });
+
+/**
+ * Starts a machine for this wallet. Returns an error to show, or null. The caller checks the holder level.
+ * Paid time may name any card from the paid list, or "auto": the wallet's priorities order the list and the first card
+ * the provider has free starts. opts.model: the Hugging Face model a "model" machine serves.
+ */
+export async function startGpu(owner: string, gpuId: string, agreed = false, appId = "code", paid: { minutes: number } | null = null, opts: { model?: string } = {}): Promise<string | null> {
   const o = owner.toLowerCase();
   if (!gpuOpen()) return "GPUs are not open right now.";
   if (!agreed) return "Accept the rules first.";
-  if (blocked(o)) return "This wallet can no longer use free GPU time.";
-  const c = GPU_FREE.choices.find((x) => x.id === gpuId);
-  if (!c) return "Pick one of the GPUs listed.";
-  const app = GPU_FREE.apps.find((x) => x.id === appId);
+  if (blocked(o)) return "This wallet can no longer use GPUs.";
+  const app = (paid ? APPS : GPU_FREE.apps).find((x) => x.id === appId);
   if (!app) return "Pick one of the programs listed.";
+  const model = app.id === "model" ? (opts.model ?? "").trim() : "";
+  if (app.id === "model" && !HF.test(model)) return "Name the model as it is on Hugging Face, like Qwen/Qwen3-8B.";
   if (activeOf(o)) return "You already have a machine running. Stop it first.";
+
+  // the cards to try, in order: one named card, or the wallet's whole ordered list for "auto"
+  let cards: Card[];
+  if (paid) {
+    const order = prioritiesOf(o);
+    if (gpuId === "auto") cards = paidChoices(order).slice(0, 4).map(paidCard);
+    else {
+      const pc = paidChoice(gpuId, order);
+      const fc = freeCard(gpuId);
+      cards = pc ? [paidCard(pc)] : fc ? [fc] : [];
+    }
+    if (!cards.length) return `Pick one of the GPUs listed (up to $${GPU_PAID.capHourly} an hour).`;
+  } else {
+    const fc = freeCard(gpuId);
+    if (!fc) return "Pick one of the GPUs listed.";
+    cards = [fc];
+  }
+  const top = Math.max(...cards.map((c) => c.maxHourly));
+
   let left: number;
   let reserve = 0;
   if (paid) {
-    // paid from Credits: the chosen time at the most this GPU may cost, plus the markup, is reserved now
+    // paid from Credits: the chosen time at the most the dearest card tried may cost, plus the markup, is reserved now
     if (!creditsOpen()) return "Credits are not open right now.";
     if (!(GPU_PAID.minutes as readonly number[]).includes(paid.minutes)) return "Pick one of the times listed.";
+    if (app.id === "model" && paid.minutes > GPU_MODEL.maxMinutes) return `A hosted model runs up to ${GPU_MODEL.maxMinutes} minutes at a time.`;
     if (running().filter((r) => r.paid).length >= GPU_PAID.maxAtOnce) return "All paid machines are in use. Try again in a few minutes.";
     left = paid.minutes;
-    reserve = Math.round(c.maxHourly * (1 + markupOf(o)) * (left / 60) * 100) / 100;
+    reserve = Math.round(top * (1 + markupOf(o)) * (left / 60) * 100) / 100;
     if (creditBalance(o).spendable < reserve) return `This needs $${reserve.toFixed(2)} of Credits. Top up first.`;
   } else {
+    const c = cards[0]!;
     if (startsToday(o) >= GPU_FREE.startsPerDay) return `That was today's ${GPU_FREE.startsPerDay} starts. They come back at 00:00 UTC.`;
     const mine = freeMinutes(o);
     if (!mine) return "Free GPU time opens at the Plus tier.";
@@ -270,38 +348,44 @@ export async function startGpu(owner: string, gpuId: string, agreed = false, app
   const ends = now + Math.floor(left) * 60_000;
   const d = db();
   if (!d) return "GPUs are not open right now.";
-  d.prepare("INSERT INTO rentals (id, owner, gpu, pod, hourly, started, ends, stopped, status, token, pass, day, app, paid, reserve) VALUES (?, ?, ?, NULL, ?, ?, ?, NULL, 'starting', ?, ?, ?, ?, ?, ?)").run(id, o, c.id, c.maxHourly, now, ends, token, pass, today(now), app.id, paid ? 1 : 0, reserve);
-  await note(id, `Requested: ${app.label} on the ${c.label}, ${Math.floor(left)} minutes${paid ? `, $${reserve.toFixed(2)} reserved from Credits` : ""}`);
+  const first = cards[0]!;
+  d.prepare("INSERT INTO rentals (id, owner, gpu, pod, hourly, started, ends, stopped, status, token, pass, day, app, paid, reserve, label, cloud, model) VALUES (?, ?, ?, NULL, ?, ?, ?, NULL, 'starting', ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(id, o, first.id, first.maxHourly, now, ends, token, pass, today(now), app.id, paid ? 1 : 0, reserve, first.label, first.cloud, model || null);
+  await note(id, `Requested: ${app.label}${model ? ` (${model})` : ""} on ${gpuId === "auto" ? "the best free GPU by your priorities" : `the ${first.label}`}, ${Math.floor(left)} minutes${paid ? `, $${reserve.toFixed(2)} reserved from Credits` : ""}`);
   await note(id, "Rules accepted: no mining, no attacks, nothing illegal");
   const name = `${PREFIX}${id}`;
-  try {
-    const p = await provider();
-    const pod = await p.create({ gpu: c.gpu, name, password: pass, image: IMAGE(), diskGb: GPU_FREE.diskGb, app: app.id });
-    if (!pod?.id) throw new Error("no machine");
-    if (pod.hourly && pod.hourly > c.maxHourly) {
-      await p.stop(pod.id).catch(() => null);
-      d.prepare("UPDATE rentals SET status = 'failed', stopped = ? WHERE id = ?").run(Date.now(), id);
-      if (paid) settle(o, rref, 0, bref);
-      await note(id, "Refused: the machine cost more than the limit; nothing was charged");
-      return "That GPU costs more than usual right now. Try the other one.";
+  const p = await provider().catch(() => null);
+  let dear = false;
+  if (p) {
+    for (const c of cards) {
+      try {
+        const pod = await p.create({ gpu: c.gpu, name, password: pass, image: IMAGE(), diskGb: GPU_FREE.diskGb, app: app.id, cloud: c.cloud, ...(model ? { model } : {}) });
+        if (!pod?.id) throw new Error("no machine");
+        if (pod.hourly && pod.hourly > c.maxHourly) {
+          await p.stop(pod.id).catch(() => null);
+          await note(id, `The ${c.label} came back dearer than its limit; refused, nothing charged`);
+          dear = true;
+          continue;
+        }
+        d.prepare("UPDATE rentals SET pod = ?, hourly = ?, gpu = ?, label = ?, cloud = ? WHERE id = ?").run(pod.id, pod.hourly ?? c.maxHourly, c.id, c.label, c.cloud, id);
+        // stopped (by the holder, the clock or a pause) while the machine was being made: it goes at once, never left running
+        const after = d.prepare("SELECT stopped FROM rentals WHERE id = ?").get(id) as { stopped: number | null } | undefined;
+        if (after?.stopped != null) {
+          await p.stop(pod.id).catch(() => null);
+          return null;
+        }
+        await note(id, `Machine assigned: ${c.label}, ${c.cloud === "SECURE" ? "secure" : "community"} cloud, starting up`);
+        return null;
+      } catch {
+        // the provider may have made it although its answer never came back: anything under this name goes
+        await stopByName(name);
+      }
     }
-    d.prepare("UPDATE rentals SET pod = ?, hourly = ? WHERE id = ?").run(pod.id, pod.hourly ?? c.maxHourly, id);
-    // stopped (by the holder, the clock or a pause) while the machine was being made: it goes at once, never left running
-    const after = d.prepare("SELECT stopped FROM rentals WHERE id = ?").get(id) as { stopped: number | null } | undefined;
-    if (after?.stopped != null) {
-      await p.stop(pod.id).catch(() => null);
-      return null;
-    }
-    await note(id, "Machine assigned, starting up");
-    return null;
-  } catch {
-    d.prepare("UPDATE rentals SET status = 'failed', stopped = ? WHERE id = ?").run(Date.now(), id);
-    if (paid) settle(o, rref, 0, bref);
-    await note(id, "No machine free of that kind; the minutes were not used");
-    // the provider may have made it although its answer never came back: anything under this name goes
-    await stopByName(name);
-    return "No machine of that kind is free right now. Try the other one or again in a few minutes.";
   }
+  d.prepare("UPDATE rentals SET status = 'failed', stopped = ? WHERE id = ?").run(Date.now(), id);
+  if (paid) settle(o, rref, 0, bref);
+  await note(id, "No machine free of that kind; nothing was charged");
+  if (dear && cards.length === 1) return "That GPU costs more than usual right now. Try another one.";
+  return cards.length > 1 ? "None of your top GPUs is free right now. Try again in a few minutes." : "No machine of that kind is free right now. Try another or again in a few minutes.";
 }
 
 /** Stops this wallet's machine now. */
@@ -344,6 +428,50 @@ export function podForToken(token: string): { pod: string; ends: number } | null
   return r?.pod && r.ends > Date.now() ? { pod: r.pod, ends: r.ends } : null;
 }
 
+// ---------------------------------------------------------------- the guard
+
+/**
+ * When the gate last passed a request for this link (the gate writes it, at most every 30 s per link). It lives in its
+ * own folder under the data folder: the only place the gate may write.
+ */
+const seenDb = () => store("gpuseen/seen", "CREATE TABLE IF NOT EXISTS seen (token TEXT PRIMARY KEY, at INTEGER NOT NULL);");
+const lastSeen = (token: string) => ((seenDb()?.prepare("SELECT at FROM seen WHERE token = ?").get(token) as { at: number } | undefined)?.at ?? 0);
+
+/**
+ * Per running machine: a hosted model nobody called for GPU_MODEL.idleMinutes stops (its unused time goes back). Any
+ * machine whose GPU sat near full load for GPU_GUARD.quietMinutes while nobody used its link is stopped as mining; a
+ * second time and the wallet loses GPU access.
+ */
+async function guard(r: Row) {
+  if (r.status !== "running" || !r.pod) return;
+  const now = Date.now();
+  const quiet = (now - Math.max(lastSeen(r.token), r.started)) / 60_000;
+  if (r.app === "model" && quiet >= GPU_MODEL.idleMinutes) return halt(r, `No requests for ${GPU_MODEL.idleMinutes} minutes, stopped so quiet time costs nothing`);
+  // a machine nobody has open: mining and other headless jobs need no link, so they end here
+  if (quiet >= GPU_GUARD.idleMinutes) return halt(r, `Nobody on the link for ${GPU_GUARD.idleMinutes} minutes, stopped; the unused time is not charged`);
+  const p = await provider().catch(() => null);
+  const u = p?.usage ? await p.usage(r.pod).catch(() => null) : null;
+  const busy = u?.gpuPct != null && u.gpuPct >= GPU_GUARD.busyPct && quiet >= GPU_GUARD.quietMinutes;
+  if (!busy) {
+    if (r.busy_since) db()?.prepare("UPDATE rentals SET busy_since = NULL WHERE id = ?").run(r.id);
+    return;
+  }
+  if (!r.busy_since) {
+    db()?.prepare("UPDATE rentals SET busy_since = ? WHERE id = ?").run(now, r.id);
+    return;
+  }
+  if (now - r.busy_since < GPU_GUARD.quietMinutes * 60_000) return;
+  const why = `GPU at ${Math.round(u!.gpuPct!)}% for ${GPU_GUARD.quietMinutes}+ minutes with nobody on the link`;
+  await halt(r, `Stopped by the guard: ${why} (mining is not allowed)`);
+  const d = db();
+  d?.prepare("INSERT INTO strikes (owner, rental, at, why) VALUES (?, ?, ?, ?)").run(r.owner, r.id, now, why);
+  const n = ((d?.prepare("SELECT COUNT(*) AS n FROM strikes WHERE owner = ?").get(r.owner) as { n: number } | undefined)?.n ?? 0);
+  if (n >= 2) {
+    d?.prepare("INSERT OR REPLACE INTO blocks (owner, at, why) VALUES (?, ?, ?)").run(r.owner, now, `guard: ${n} stops`);
+    await note(r.id, "Second stop by the guard: this wallet can no longer use GPUs");
+  } else await note(r.id, "First stop by the guard: one more and this wallet loses GPU access. Keep the tab open while a job runs");
+}
+
 // ---------------------------------------------------------------- the sweep
 
 const S = globalThis as unknown as {
@@ -382,8 +510,10 @@ export async function sweepGpus() {
           const at = Date.now();
           db()?.prepare("UPDATE rentals SET status = 'running', started = ?, ends = ? WHERE id = ?").run(at, at + (r.ends - r.started), r.id);
           await note(r.id, "Ready: the link opens it, signed in; your minutes start now");
-        } else if (now - r.started > 15 * 60_000) await halt({ ...r, status: "failed" }, "Did not start within 15 minutes");
+        } else if (now - r.started > (r.app === "model" ? 30 : 15) * 60_000) await halt({ ...r, status: "failed" }, `Did not start within ${r.app === "model" ? 30 : 15} minutes`);
+        continue;
       }
+      await guard(r).catch(() => null);
     }
     if (!paused()) await startBookings();
     if (!st.booted || now - st.orphans > 2 * 60_000) {
@@ -405,6 +535,7 @@ export async function sweepGpus() {
 }
 
 export function startGpuSweep() {
+  if (!runsJobs()) return; // a web process leaves this to the worker (lib/role)
   if (st.timer || !configured()) return;
   st.timer = setInterval(() => void sweepGpus(), 30_000);
   st.timer.unref?.();

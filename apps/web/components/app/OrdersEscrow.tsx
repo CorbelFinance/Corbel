@@ -29,7 +29,7 @@ export function OrdersEscrow() {
     const r = await fetch("/api/orders", { cache: "no-store" }).catch(() => null);
     if (!r) return;
     const j = (await r.json()) as S;
-    if (r.status === 503) return setS(null);
+    if (r.status === 503 || (j as { mode?: string }).mode === "off") return setS(null);
     if (j.error) setErr(j.error);
     else setS(j);
   }, []);

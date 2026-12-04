@@ -1,4 +1,5 @@
-import { buildReport, getClient, parseAddress, redact } from "@corbel/data/chain";
+import { getClient, parseAddress, redact } from "@corbel/data/chain";
+import { buildReport } from "@/lib/reportSlots";
 import { creatorRecord, launchCreator, launchTx, launcherHistory, poolLauncher, sameTicker, v4PoolsFor } from "@corbel/indexer";
 import { privateKeyToAccount } from "viem/accounts";
 import { score, type Check } from "@/components/app/score";
@@ -25,15 +26,30 @@ export async function GET(req: Request) {
   const g = await guardWait(req, "quote", 40_000);
   if ("blocked" in g) return g.blocked;
   try {
-    const c = getClient(process.env.RPC_URL);
-    if (!c) return Response.json({ error: "Chain reads are paused." }, { status: 503 });
-    const r = await buildReport(c, token, token, { v4PoolsFor, launcherHistory, sameTicker, poolLauncher, launchCreator, creatorRecord, launchTx });
-    const total = Math.max(0, Math.min(100, Math.round(score(r.checks as Check[]).total)));
+    // Elysium: the score from Elysium's token check, signed for chain 99901 (a signature for one chain is void on the other)
+    const ely = (await import("@/lib/net")).netOf(req) === "elysium";
+    let checks: Check[], block: string | null;
+    if (ely) {
+      const mod = await import("@/app/api/token/route");
+      const { internalRequest } = await import("@/lib/guard");
+      const res = await mod.GET(internalRequest(`/api/token?q=${token}&net=elysium`));
+      const j = (await res.json()) as { checks?: Check[]; meta?: { block?: string }; error?: string };
+      if (!j.checks) return Response.json({ error: j.error ?? "The token check did not run." }, { status: 502 });
+      checks = j.checks;
+      block = j.meta?.block ?? null;
+    } else {
+      const c = getClient(process.env.RPC_URL);
+      if (!c) return Response.json({ error: "Chain reads are paused." }, { status: 503 });
+      const r = await buildReport(c, token, token, { v4PoolsFor, launcherHistory, sameTicker, poolLauncher, launchCreator, creatorRecord, launchTx });
+      checks = r.checks as Check[];
+      block = r.meta?.block ?? null;
+    }
+    const total = Math.max(0, Math.min(100, Math.round(score(checks).total)));
     const issuedAt = Math.floor(Date.now() / 1000);
     const account = privateKeyToAccount(key as `0x${string}`);
-    const sig = await account.signTypedData({ domain: DOMAIN, types: TYPES, primaryType: "Score", message: { token, score: total, issuedAt: BigInt(issuedAt) } });
+    const sig = await account.signTypedData({ domain: ely ? { ...DOMAIN, chainId: 99901 } : DOMAIN, types: TYPES, primaryType: "Score", message: { token, score: total, issuedAt: BigInt(issuedAt) } });
     const r_ = `0x${sig.slice(2, 66)}`, s_ = `0x${sig.slice(66, 130)}`, v = parseInt(sig.slice(130, 132), 16);
-    return Response.json({ token, score: total, scoreOf: "the seven checks (0-90)", issuedAt, validFor: 600, signer: account.address, v, r: r_, s: s_, block: r.meta?.block ?? null });
+    return Response.json({ ...(ely ? { chain: "elysium", chainId: 99901 } : {}), token, score: total, scoreOf: "the seven checks (0-90)", issuedAt, validFor: 600, signer: account.address, v, r: r_, s: s_, block });
   } catch (e) {
     console.error("[api/score/signed]", redact(e));
     return Response.json({ error: "The chain did not answer." }, { status: 502 });

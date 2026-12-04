@@ -77,7 +77,7 @@ export function HeroHud({ scroll }: { scroll: string }) {
         const top = vols[0] || 1;
         setD((s) => ({ ...s, swaps: j.swaps ?? null, bars: vols.map((v) => Math.max(0.08, Math.sqrt(v / top))) }));
       });
-      void get<{ entries?: { traded: boolean }[]; totals?: { runs: number; stopped: number } | null }>("/api/mandate?log").then((j) => {
+      void get<{ entries?: { traded: boolean }[]; totals?: { runs: number; stopped: number } | null }>("/api/mandate?log&auto=1").then((j) => {
         if (off || !j) return;
         setD((s) => ({ ...s, tape: [...(j.entries ?? [])].reverse().slice(-14).map((e) => e.traded), runs: j.totals?.runs ?? null, stopped: j.totals?.stopped ?? null }));
       });

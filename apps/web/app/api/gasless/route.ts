@@ -56,7 +56,7 @@ async function prepare() {
 
 export async function GET(req: Request) {
   const d = devchain();
-  if (!d?.gasless || !devClient()) return Response.json({ mode: "off", error: "Swaps without ETH run on the test fork until the contract is deployed." }, { status: 503 });
+  if (!d?.gasless || !devClient()) return Response.json({ mode: "off", error: "Swaps without ETH run on the test fork until the contract is deployed." });
   const g = await guardWait(req, "account");
   if ("blocked" in g) return g.blocked;
   try {

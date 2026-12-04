@@ -3,6 +3,14 @@
  * figure say so, and the changelog gets an entry the same day. A figure published under an older rule is never
  * silently replaced.
  */
+/** How a wallet's tokens are valued at spot (Account, X-ray and the wallet pages that read /api/portfolio). */
+export const WALLET_PRICE_RULE = {
+  version: 2,
+  since: "3 Dec 2026",
+  text: "Each token is valued at the spot price of its deepest pool against ETH, WETH or USDG, now including v3 pools as well as V2 and v4.",
+  before: "Until 3 Dec 2026 v3 pools were not read: a token that trades only in v3 showed no price, and a token whose deepest pool is v3 was valued on a shallower one.",
+} as const;
+
 export const DRAIN_RULE = {
   version: 2,
   since: "22 Nov 2026",

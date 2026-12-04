@@ -1,11 +1,15 @@
+import { bgEvery } from "@/lib/role";
 import { LOG_WINDOW, RH, getClient, readEthUsd, redact, asBackground } from "@corbel/data/chain";
 import { poolsTokens, stockCandidates, padsOf } from "@corbel/indexer";
 import { launchpadOf } from "@corbel/config";
 import { byToken, dsPairs, dsTokens } from "@/lib/pairs";
 import { keccak256, toHex, decodeAbiParameters } from "viem";
 import { guardWait } from "@/lib/guard";
-import { keepSnap, loadSnap } from "@/lib/snapshot";
+import { followSnap, keepSnap, loadSnap } from "@/lib/snapshot";
+import { follows } from "@/lib/role";
 import { doubt, xcheckTokens } from "@/lib/xcheck";
+import { netOf } from "@/lib/net";
+import { elyTrendingBody } from "@/lib/elyAdapt";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -15,7 +19,7 @@ export const runtime = "nodejs";
  * every v4 pool, whichever launchpad made them: swaps, unique takers and base volume per token, plus buy share.
  * One shared snapshot, refreshed every two minutes.
  */
-const TTL = 120_000;
+const TTL = bgEvery(120_000);
 const WINDOWS = 4;
 const V2_SWAP = keccak256(toHex("Swap(address,uint256,uint256,uint256,uint256,address)"));
 const V4_SWAP = keccak256(toHex("Swap(bytes32,address,int128,int128,uint160,uint128,int24,uint24)"));
@@ -38,6 +42,12 @@ const WASH_RULE = { minVolume: 1_000_000, minAvgSwap: 250_000 } as const;
 const washed = (r: TrendRow) => r.volume >= WASH_RULE.minVolume && r.volume / Math.max(1, r.swaps) >= WASH_RULE.minAvgSwap;
 
 function refresh() {
+  // a web process never scans: it takes what the worker last wrote (lib/role)
+  if (follows()) {
+    const s = followSnap<Snap>("trending");
+    if (s) state.snap = s;
+    return Promise.resolve();
+  }
   if (state.running) return state.running;
   const client = getClient(process.env.RPC_URL);
   if (!client) {
@@ -194,6 +204,7 @@ export async function GET(req: Request) {
   const g = await guardWait(req, "radar");
   if ("blocked" in g) return g.blocked;
   try {
+    if (netOf(req) === "elysium") return Response.json(await elyTrendingBody());
     return await handle();
   } finally {
     g.release();

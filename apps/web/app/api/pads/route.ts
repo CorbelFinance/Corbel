@@ -19,6 +19,7 @@ type Pad = { id: string; name: string; tone: string; url: string | null; day: nu
 const G = globalThis as unknown as { __corbelPads?: { at: number; body: unknown } };
 
 export async function GET(req: Request) {
+  if ((await import("@/lib/net")).netOf(req) === "elysium") return Response.json({ chain: "elysium", pads: [] });
   const g = await guardWait(req, "launches");
   if ("blocked" in g) return g.blocked;
   try {

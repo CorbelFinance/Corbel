@@ -19,7 +19,7 @@ type Link = { venue: string; token: string; volume: number; liquidity: number; p
 type Focus = { kind: "venue" | "stock"; id: string } | null;
 
 const usd = (v: number) => (v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(0)}`);
-const PAL = ["#6fe7a8", "#6cc0d0", "#9b86e4", "#f2c46d", "#ff9a5c", "#93a6ff", "#ff8fa3", "#7fd1b9"];
+const PAL = ["#6fe7a8", "#5cc8e0", "#8f9bff", "#e3b341", "#ff9a5c", "#c77dff", "#ff7d95", "#7fd1b9"];
 const VIEWS = [
   { id: "towers", label: "Towers" },
   { id: "flow", label: "Flow" },
@@ -35,7 +35,7 @@ const logoOf = (id: string) => {
 };
 const initials = (id: string) => id.replace(/[^A-Za-z0-9 ]/g, "").split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
 
-function VenueMark({ id, color, size = 18 }: { id: string; color: string; size?: number }) {
+export function VenueMark({ id, color, size = 18 }: { id: string; color: string; size?: number }) {
   const src = logoOf(id);
   return src ? (
     // eslint-disable-next-line @next/next/no-img-element
@@ -136,64 +136,7 @@ export function FlowMap({ stocks, venues, links, grown }: { stocks: Stock[]; ven
         <div key={view} className="pane-in min-w-0 overflow-hidden rounded-2xl bg-(--bay-bg2)">
           {view === "towers" && <Towers g={g} lit={lit} nodeOn={nodeOn} setHover={setHover} pick={pick} act={act} grown={grown} />}
 
-          {view === "flow" && (
-            <svg viewBox={`-10 -10 ${W + 20} ${g.H + 20}`} className="block h-auto w-full" role="img" aria-label="Volume from each venue to each stock token">
-              {g.ribbons.map((r, i) => {
-                const on = lit(r.l);
-                const c = g.color.get(r.l.venue)!;
-                return (
-                  <g key={`${r.l.venue}-${r.l.token}`}>
-                    <path d={r.d} fill={c} fillOpacity={on ? (act ? 0.55 : 0.28) : 0.05} style={{ opacity: grown ? 1 : 0, transition: `fill-opacity .3s, opacity .9s ease ${Math.min(i, 30) * 25}ms` }} />
-                    {on && r.l.volume > g.maxL * 0.04 && <path d={r.c} fill="none" stroke={c} strokeWidth={Math.max(1, Math.min(3, r.w / 3))} strokeLinecap="round" className="vf-flow" style={{ animationDuration: `${2.6 - Math.min(1.6, (r.l.volume / g.maxL) * 1.6)}s` }} />}
-                  </g>
-                );
-              })}
-              {g.vs.map((v) => {
-                const p = g.vpos.get(v.id)!;
-                const ly = g.vLab.get(v.id)!;
-                const on = nodeOn("venue", v.id);
-                return (
-                  <g key={v.id} className="cursor-pointer" opacity={on ? 1 : 0.3} onMouseEnter={() => setHover({ kind: "venue", id: v.id })} onClick={() => pick({ kind: "venue", id: v.id })}>
-                    <rect x={g.X1 - 14} y={p.y} width={14} height={p.h} rx={3} fill={g.color.get(v.id)} />
-                    <rect x={0} y={ly - 17} width={g.X1 - 20} height={34} fill="transparent" />
-                    {Math.abs(ly - (p.y + p.h / 2)) > 2 && <path d={`M${g.X1 - 16},${p.y + p.h / 2} L${g.X1 - 22},${p.y + p.h / 2} L${g.X1 - 28},${ly}`} fill="none" stroke={g.color.get(v.id)} strokeOpacity=".6" />}
-                    {/* the venue's badge: its initials on its own colour */}
-                    <foreignObject x={g.X1 - 55} y={ly - 12} width={24} height={24}>
-                      <VenueMark id={v.id} color={g.color.get(v.id)!} size={22} />
-                    </foreignObject>
-                    <text x={g.X1 - 62} y={ly - 1} textAnchor="end" className="fill-text text-[12.5px] font-medium">
-                      {v.id}
-                    </text>
-                    <text x={g.X1 - 62} y={ly + 12} textAnchor="end" className="fill-muted font-mono text-[12px]">
-                      {`${usd(g.vSum.get(v.id) ?? 0)} · ${(((g.vSum.get(v.id) ?? 0) / g.total) * 100).toFixed(0)}%`}
-                    </text>
-                  </g>
-                );
-              })}
-              {g.top.map((s) => {
-                const id = s.token.toLowerCase();
-                const p = g.spos.get(id)!;
-                const ly = g.sLab.get(id)!;
-                const on = nodeOn("stock", id);
-                return (
-                  <g key={id} className="cursor-pointer" opacity={on ? 1 : 0.3} onMouseEnter={() => setHover({ kind: "stock", id })} onClick={() => pick({ kind: "stock", id })}>
-                    <rect x={g.X2} y={p.y} width={10} height={p.h} rx={2.5} fill="#e6ece9" fillOpacity={0.85} />
-                    <rect x={g.X2 + 10} y={ly - 13} width={W - g.X2 - 10} height={26} fill="transparent" />
-                    {Math.abs(ly - (p.y + p.h / 2)) > 2 && <path d={`M${g.X2 + 10},${p.y + p.h / 2} L${g.X2 + 16},${p.y + p.h / 2} L${g.X2 + 24},${ly}`} fill="none" stroke="#e6ece9" strokeOpacity=".35" />}
-                    <foreignObject x={g.X2 + 28} y={ly - 10} width={20} height={20}>
-                      <TokenAvatar address={s.token} symbol={s.symbol} stock size={20} />
-                    </foreignObject>
-                    <text x={g.X2 + 56} y={ly + 5} className="fill-text font-mono text-[12.5px] font-semibold">
-                      {s.symbol}
-                    </text>
-                    <text x={W} y={ly + 5} textAnchor="end" className="fill-muted font-mono text-[12px]">
-                      {usd(g.sSum.get(id) ?? 0)}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-          )}
+          {view === "flow" && <FlowSankey g={g} lit={lit} nodeOn={nodeOn} setHover={setHover} pick={pick} act={act} grown={grown} />}
 
           {view === "matrix" && (
             <div className="overflow-x-auto p-3">
@@ -320,6 +263,258 @@ export function FlowMap({ stocks, venues, links, grown }: { stocks: Stock[]; ven
   );
 }
 
+/**
+ * Flow: venues on the left, the busiest stock tokens on the right, one ribbon per venue × token pair.
+ *  - Widths on a square-root scale, so one giant pair cannot swallow the chart and small venues stay visible; every
+ *    number shown is exact.
+ *  - Tokens are ordered by where their volume comes from (the weighted average venue row), which uncrosses ribbons.
+ *  - Each ribbon fades from its venue's colour into the token's colour (green rose today, red fell, grey unknown).
+ *  - The biggest pairs carry their value on the ribbon and a few light particles moving at a speed set by volume.
+ *  - Hover a ribbon, a venue or a token to light it; click to pin.
+ */
+function FlowSankey({ g, lit, nodeOn, setHover, pick, act, grown }: { g: G; lit: (l: { venue: string; token: string }) => boolean; nodeOn: (k: "venue" | "stock", id: string) => boolean; setHover: (f: Focus) => void; pick: (f: NonNullable<Focus>) => void; act: Focus; grown: boolean }) {
+  const [hl, setHl] = useState<string | null>(null);
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    void Promise.resolve().then(() => setStill(window.matchMedia("(prefers-reduced-motion: reduce)").matches));
+  }, []);
+  const f = useMemo(() => {
+    const H = 600, GAP = 12, X1 = 250, X2 = 742, NW = 7;
+    const wOf = (v: number) => Math.sqrt(Math.max(0, v));
+    const vIdx = new Map(g.vs.map((v, i) => [v.id, i]));
+    const tk = (t: string) => t.toLowerCase();
+    // tokens in the order of their weighted average venue row: fewer crossings
+    const bary = new Map(
+      g.top.map((s) => {
+        const ls = g.ls.filter((l) => l.token === tk(s.token));
+        const sw = ls.reduce((a, l) => a + wOf(l.volume), 0) || 1;
+        return [tk(s.token), ls.reduce((a, l) => a + (vIdx.get(l.venue) ?? 0) * wOf(l.volume), 0) / sw] as const;
+      }),
+    );
+    const tOrder = [...g.top].sort((a, b) => (bary.get(tk(a.token)) ?? 0) - (bary.get(tk(b.token)) ?? 0) || b.volume - a.volume);
+    const vW = new Map(g.vs.map((v) => [v.id, g.ls.filter((l) => l.venue === v.id).reduce((a, l) => a + wOf(l.volume), 0)]));
+    const tW = new Map(tOrder.map((s) => [tk(s.token), g.ls.filter((l) => l.token === tk(s.token)).reduce((a, l) => a + wOf(l.volume), 0)]));
+    const vVol = new Map(g.vs.map((v) => [v.id, g.ls.filter((l) => l.venue === v.id).reduce((a, l) => a + l.volume, 0)]));
+    const tVol = new Map(tOrder.map((s) => [tk(s.token), g.ls.filter((l) => l.token === tk(s.token)).reduce((a, l) => a + l.volume, 0)]));
+    const total = g.ls.reduce((a, l) => a + l.volume, 0) || 1;
+    const sumW = g.ls.reduce((a, l) => a + wOf(l.volume), 0) || 1;
+    const scaleFor = (n: number) => (H - GAP * (n - 1)) / sumW;
+    const k = Math.min(scaleFor(g.vs.length), scaleFor(tOrder.length));
+    const place = (ids: string[], w: Map<string, number>) => {
+      const used = ids.reduce((a, id) => a + (w.get(id) ?? 0) * k, 0) + GAP * (ids.length - 1);
+      let y = (H - used) / 2;
+      const pos = new Map<string, { y: number; h: number }>();
+      for (const id of ids) {
+        const h = Math.max(2, (w.get(id) ?? 0) * k);
+        pos.set(id, { y, h });
+        y += h + GAP;
+      }
+      return pos;
+    };
+    const vpos = place(g.vs.map((v) => v.id), vW);
+    const tpos = place(tOrder.map((s) => tk(s.token)), tW);
+    const tRow = new Map(tOrder.map((s, i) => [tk(s.token), i]));
+    const vOff = new Map(g.vs.map((v) => [v.id, 0])), tOff = new Map(tOrder.map((s) => [tk(s.token), 0]));
+    const m1 = X1 + (X2 - X1) * 0.42, m2 = X1 + (X2 - X1) * 0.58;
+    const ribbons = [...g.ls]
+      .sort((a, b) => (vIdx.get(a.venue)! - vIdx.get(b.venue)!) || tRow.get(a.token)! - tRow.get(b.token)!)
+      .map((l) => {
+        const h = wOf(l.volume) * k;
+        const vp = vpos.get(l.venue)!, tp = tpos.get(l.token)!;
+        const y1 = vp.y + vOff.get(l.venue)!, y2 = tp.y + tOff.get(l.token)!;
+        vOff.set(l.venue, vOff.get(l.venue)! + h);
+        tOff.set(l.token, tOff.get(l.token)! + h);
+        // a hair of space between ribbons sharing a node, so each reads as its own stream
+        const gp = Math.min(1.2, h * 0.25), a1 = y1 + gp / 2, a2 = y2 + gp / 2, hh = Math.max(0.6, h - gp);
+        return {
+          l,
+          h,
+          y1,
+          y2,
+          d: `M${X1},${a1} C${m1},${a1} ${m2},${a2} ${X2},${a2} L${X2},${a2 + hh} C${m2},${a2 + hh} ${m1},${a1 + hh} ${X1},${a1 + hh} Z`,
+          top: `M${X1},${a1} C${m1},${a1} ${m2},${a2} ${X2},${a2}`,
+          bot: `M${X1},${a1 + hh} C${m1},${a1 + hh} ${m2},${a2 + hh} ${X2},${a2 + hh}`,
+          mid: `M${X1},${y1 + h / 2} C${m1},${y1 + h / 2} ${m2},${y2 + h / 2} ${X2},${y2 + h / 2}`,
+        };
+      });
+    // byproduct ordering for the back-to-front draw: small ribbons on top, so they stay visible
+    const draw = [...ribbons].sort((a, b) => b.h - a.h);
+    const lead = [...ribbons].sort((a, b) => b.l.volume - a.l.volume).slice(0, 6);
+    // label rows outside each column, pushed apart so they never overlap
+    const spread = (ys: number[], gap: number) => {
+      const out = [...ys];
+      for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i]!, out[i - 1]! + gap);
+      const over = out.length ? out[out.length - 1]! - (H - 8) : 0;
+      if (over > 0) for (let i = 0; i < out.length; i++) out[i]! -= over;
+      for (let i = out.length - 2; i >= 0; i--) out[i] = Math.min(out[i]!, out[i + 1]! - gap);
+      return out;
+    };
+    const vLab = spread(g.vs.map((v) => vpos.get(v.id)!.y + vpos.get(v.id)!.h / 2), 40);
+    const tLab = spread(tOrder.map((s) => tpos.get(tk(s.token))!.y + tpos.get(tk(s.token))!.h / 2), 36);
+    const UNITS = [10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_500_000];
+    const unit = UNITS.find((u) => total / u <= 60) ?? UNITS[UNITS.length - 1]!;
+    return { H, X1, X2, NW, ribbons, draw, lead, vpos, tpos, tOrder, vVol, tVol, total, vLab, tLab, unit };
+  }, [g]);
+  const tCol = (ch: number | null | undefined) => (ch == null ? "#8a929d" : ch >= 0 ? "#6fe7a8" : "#ff4560");
+  const key = (l: { venue: string; token: string }) => `${l.venue}|${l.token}`;
+  const hot = hl ? f.ribbons.find((r) => key(r.l) === hl) : null;
+  return (
+    <svg viewBox={`0 0 ${W} ${f.H + 44}`} className="block h-auto w-full" role="img" aria-label="Volume from each venue to each stock token">
+      <defs>
+        {f.ribbons.map((r) => (
+          <linearGradient key={key(r.l)} id={`fx-${key(r.l).replace(/[^a-z0-9]/gi, "")}`} gradientUnits="userSpaceOnUse" x1={f.X1} y1={0} x2={f.X2} y2={0}>
+            <stop offset="0" stopColor={g.color.get(r.l.venue)} stopOpacity="0.95" />
+            <stop offset="0.4" stopColor={g.color.get(r.l.venue)} stopOpacity="0.3" />
+            <stop offset="0.6" stopColor={tCol(g.top.find((s) => s.token.toLowerCase() === r.l.token)?.change)} stopOpacity="0.3" />
+            <stop offset="1" stopColor={tCol(g.top.find((s) => s.token.toLowerCase() === r.l.token)?.change)} stopOpacity="0.95" />
+          </linearGradient>
+        ))}
+        <filter id="fx-glow" x="-200%" y="-200%" width="500%" height="500%">
+          <feGaussianBlur stdDeviation="2" result="b" />
+          <feMerge>
+            <feMergeNode in="b" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
+      </defs>
+      <g transform="translate(0 32)">
+        {/* column guides and heads */}
+        <line x1={f.X1 + 0.5} x2={f.X1 + 0.5} y1={-14} y2={f.H + 4} stroke="rgba(255,255,255,0.06)" />
+        <line x1={f.X2 + f.NW - 0.5} x2={f.X2 + f.NW - 0.5} y1={-14} y2={f.H + 4} stroke="rgba(255,255,255,0.06)" />
+        <text x={f.X1 - f.NW} y={-22} textAnchor="end" className="fill-(--stx-dim) text-[10px] tracking-[0.12em]">
+          VENUES
+        </text>
+        <text x={f.X2} y={-22} className="fill-(--stx-dim) text-[10px] tracking-[0.12em]">
+          STOCK TOKENS
+        </text>
+        {/* ribbons: screen blending, so where flows cross they brighten instead of turning to mud */}
+        <g style={{ mixBlendMode: "screen", isolation: "isolate" }}>
+        {f.draw.map((r, i) => {
+          const on = lit(r.l);
+          const id = `fx-${key(r.l).replace(/[^a-z0-9]/gi, "")}`;
+          const isHl = hl === key(r.l);
+          return (
+            <g key={key(r.l)}>
+            <path
+              d={r.d}
+              fill={`url(#${id})`}
+              fillOpacity={isHl ? 1 : !on ? 0.06 : hl ? 0.2 : act ? 0.9 : r.l.volume / f.total < 0.01 ? 0.3 : r.l.volume / f.total < 0.04 ? 0.55 : 0.8}
+              stroke="none"
+              className="cursor-pointer"
+              onMouseEnter={() => setHl(key(r.l))}
+              onMouseLeave={() => setHl(null)}
+              onClick={() => pick({ kind: "venue", id: r.l.venue })}
+              style={{ opacity: grown ? 1 : 0, transition: `fill-opacity .25s, opacity .9s ease ${Math.min(i, 40) * 18}ms` }}
+            />
+            {on && r.h > 2.5 && (
+              <>
+                <path d={r.top} fill="none" stroke={`url(#${id})`} strokeWidth={0.8} strokeOpacity={isHl ? 1 : 0.55} className="pointer-events-none" />
+                <path d={r.bot} fill="none" stroke={`url(#${id})`} strokeWidth={0.6} strokeOpacity={isHl ? 0.9 : 0.3} className="pointer-events-none" />
+              </>
+            )}
+            </g>
+          );
+        })}
+        </g>
+        {/* money moving: each dot is one fixed amount of today's volume, all at one speed, so a ribbon's density is its volume */}
+        {!still &&
+          grown &&
+          f.ribbons
+            .filter((r) => lit(r.l))
+            .flatMap((r) => {
+              const n = Math.min(10, Math.round(r.l.volume / f.unit));
+              const c = tCol(g.top.find((s) => s.token.toLowerCase() === r.l.token)?.change);
+              return Array.from({ length: n }, (_, i) => (
+                <circle key={`${key(r.l)}-${i}`} r={2.1} fill={c} stroke="#07080a" strokeWidth={0.6} className="pointer-events-none">
+                  <animateMotion dur="7s" begin={`-${((i / n) * 7).toFixed(2)}s`} repeatCount="indefinite" path={r.mid} />
+                </circle>
+              ));
+            })}
+        {/* the value on the biggest ribbons, where they are widest */}
+        {f.lead.filter((r, i, all) => r.h >= 11 && all.slice(0, i).every((o) => Math.abs(o.y1 + o.h / 2 - (r.y1 + r.h / 2)) > 22)).map((r) => {
+          if (!lit(r.l)) return null;
+          const y = r.y1 + r.h / 2;
+          const t = `${usd(r.l.volume)}`;
+          return (
+            <g key={`v-${key(r.l)}`} className="pointer-events-none">
+              <rect x={f.X1 + 14} y={y - 9} width={t.length * 6.8 + 12} height={18} rx={9} fill="rgba(7,8,10,0.78)" stroke="rgba(255,255,255,0.12)" />
+              <text x={f.X1 + 20} y={y + 4} className="fill-text font-mono text-[11px] font-semibold">
+                {t}
+              </text>
+            </g>
+          );
+        })}
+        {/* venues */}
+        {g.vs.map((v, i) => {
+          const p = f.vpos.get(v.id)!;
+          const ly = f.vLab[i]!;
+          const c = g.color.get(v.id)!;
+          return (
+            <g key={v.id} className="cursor-pointer" opacity={nodeOn("venue", v.id) ? 1 : 0.3} onMouseEnter={() => setHover({ kind: "venue", id: v.id })} onClick={() => pick({ kind: "venue", id: v.id })}>
+              <rect x={f.X1 - f.NW - 3} y={p.y - 1} width={f.NW + 6} height={p.h + 2} rx={4} fill={c} opacity={0.18} filter="url(#fx-glow)" />
+              <rect x={f.X1 - f.NW} y={p.y} width={f.NW} height={p.h} rx={2} fill={c} />
+              <rect x={f.X1 - f.NW} y={p.y} width={2} height={p.h} rx={1} fill="#fff" opacity={0.4} />
+              <rect x={0} y={ly - 18} width={f.X1 - 14} height={36} fill="transparent" />
+              <path d={`M${f.X1 - f.NW - 4},${p.y + p.h / 2} C${f.X1 - 30},${p.y + p.h / 2} ${f.X1 - 30},${ly} ${f.X1 - 44},${ly}`} fill="none" stroke={c} strokeOpacity=".45" />
+              <foreignObject x={f.X1 - 70} y={ly - 12} width={24} height={24}>
+                <VenueMark id={v.id} color={c} size={22} />
+              </foreignObject>
+              <text x={f.X1 - 78} y={ly - 2} textAnchor="end" className="fill-text text-[12.5px] font-medium">
+                {v.id}
+              </text>
+              <text x={f.X1 - 78} y={ly + 13} textAnchor="end" className="fill-(--stx-muted) font-mono text-[11px]">
+                {`${usd(f.vVol.get(v.id) ?? 0)} · ${(((f.vVol.get(v.id) ?? 0) / f.total) * 100).toFixed(0)}%`}
+              </text>
+            </g>
+          );
+        })}
+        {/* tokens */}
+        {f.tOrder.map((s, i) => {
+          const id = s.token.toLowerCase();
+          const p = f.tpos.get(id)!;
+          const ly = f.tLab[i]!;
+          const c = tCol(s.change);
+          return (
+            <g key={id} className="cursor-pointer" opacity={nodeOn("stock", id) ? 1 : 0.3} onMouseEnter={() => setHover({ kind: "stock", id })} onClick={() => pick({ kind: "stock", id })}>
+              <rect x={f.X2 - 3} y={p.y - 1} width={f.NW + 6} height={p.h + 2} rx={4} fill={c} opacity={0.18} filter="url(#fx-glow)" />
+              <rect x={f.X2} y={p.y} width={f.NW} height={p.h} rx={2} fill={c} />
+              <rect x={f.X2 + f.NW - 2} y={p.y} width={2} height={p.h} rx={1} fill="#fff" opacity={0.35} />
+              <rect x={f.X2 + f.NW} y={ly - 16} width={W - f.X2 - f.NW} height={32} fill="transparent" />
+              <path d={`M${f.X2 + f.NW + 4},${p.y + p.h / 2} C${f.X2 + 26},${p.y + p.h / 2} ${f.X2 + 26},${ly} ${f.X2 + 38},${ly}`} fill="none" stroke={c} strokeOpacity=".4" />
+              <foreignObject x={f.X2 + 42} y={ly - 12} width={24} height={24}>
+                <TokenAvatar address={s.token} symbol={s.symbol} stock size={24} className="!rounded-full" />
+              </foreignObject>
+              <text x={f.X2 + 74} y={ly - 1} className="fill-text font-mono text-[12.5px] font-semibold">
+                {s.symbol}
+              </text>
+              <text x={f.X2 + 74} y={ly + 13} className="fill-(--stx-muted) font-mono text-[11px]">
+                {usd(f.tVol.get(id) ?? 0)}
+              </text>
+              {s.change != null && (
+                <text x={W - 4} y={ly + 5} textAnchor="end" className="font-mono text-[11.5px] font-semibold" fill={c}>
+                  {`${s.change >= 0 ? "▲" : "▼"} ${Math.abs(s.change).toFixed(1)}%`}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        {/* the hovered pair, said in words in the middle */}
+        {hot && (
+          <g className="pointer-events-none">
+            <rect x={(f.X1 + f.X2) / 2 - 150} y={-30} width={300} height={24} rx={12} fill="rgba(7,8,10,0.92)" stroke="rgba(255,255,255,0.15)" />
+            <text x={(f.X1 + f.X2) / 2} y={-14} textAnchor="middle" className="fill-text text-[11.5px]">
+              {`${g.top.find((s) => s.token.toLowerCase() === hot.l.token)?.symbol ?? "?"} on ${hot.l.venue} · ${usd(hot.l.volume)} · ${(((hot.l.volume || 0) / (f.tVol.get(hot.l.token) || 1)) * 100).toFixed(0)}% of its volume`}
+            </text>
+          </g>
+        )}
+      </g>
+      <text x={W - 4} y={f.H + 42} textAnchor="end" className="fill-(--stx-dim) text-[10.5px]">
+        {`each moving dot = ${usd(f.unit)} of today's volume, coloured by the token's day · ribbon width on a square-root scale · every number is exact`}
+      </text>
+    </svg>
+  );
+}
+
 type G = {
   vs: Venue[];
   top: Stock[];
@@ -335,71 +530,125 @@ type G = {
  */
 function Towers({ g, lit, nodeOn, setHover, pick, act, grown }: { g: G; lit: (l: { venue: string; token: string }) => boolean; nodeOn: (k: "venue" | "stock", id: string) => boolean; setHover: (f: Focus) => void; pick: (f: NonNullable<Focus>) => void; act: Focus; grown: boolean }) {
   const nv = g.vs.length, nt = g.top.length;
-  const cw = Math.min(30, 560 / Math.max(1, nv + nt)), chh = cw / 2;
-  const ox = 120 + nv * cw + 40, oy = 190, TALL = 170;
+  const cw = Math.min(32, 600 / Math.max(1, nv + nt)), chh = cw / 2;
+  const ox = 250 + nv * cw, oy = 200, TALL = 190;
   const P = (i: number, j: number) => [ox + (j - i) * cw, oy + (i + j) * chh] as const;
-  const VH = oy + (nv + nt) * chh + 40;
   const cells: { i: number; j: number; l: Link | undefined }[] = [];
   for (let i = 0; i < nv; i++) for (let j = 0; j < nt; j++) cells.push({ i, j, l: g.ls.find((x) => x.venue === g.vs[i]!.id && x.token === g.top[j]!.token.toLowerCase()) });
+  // painted back to front: farther cells first
   cells.sort((a, b) => a.i + a.j - (b.i + b.j));
   const pt = (xs: (readonly [number, number])[]) => xs.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  // the six biggest pairs get a lit top, so the eye lands on where the money is
+  const lead = new Set([...g.ls].sort((a, b) => b.volume - a.volume).slice(0, 6).map((l) => `${l.venue}|${l.token}`));
+  // labels sit in their own columns outside the floor, joined to their row by a hairline, never over a tower
+  const spread = (ys: number[], gap: number) => {
+    const out = [...ys];
+    for (let k = 1; k < out.length; k++) out[k] = Math.max(out[k]!, out[k - 1]! + gap);
+    return out;
+  };
+  const vRows = spread(g.vs.map((_, i) => P(i + 0.5, 0)[1]), 21);
+  const tRows = spread(g.top.map((_, j) => P(nv, j + 0.5)[1] + 6), 15);
+  const LX = 175, RX = W - 92;
+  const VH = Math.max(oy + (nv + nt) * chh + 56, (tRows.at(-1) ?? 0) + 30, (vRows.at(-1) ?? 0) + 30);
   return (
     <svg viewBox={`0 0 ${W} ${VH}`} className="block h-auto w-full" role="group" aria-label="24h volume of each stock token on each venue, as towers">
-      {/* the floor */}
-      <polygon points={pt([P(0, 0), P(0, nt), P(nv, nt), P(nv, 0)])} fill="#0b1214" stroke="#1c2a2e" />
+      <defs>
+        <linearGradient id="tw-floor" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#0d1014" />
+          <stop offset="1" stopColor="#08090b" />
+        </linearGradient>
+        <linearGradient id="tw-shade" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#000" stopOpacity="0.05" />
+          <stop offset="1" stopColor="#000" stopOpacity="0.55" />
+        </linearGradient>
+        <radialGradient id="tw-pool" cx="0.5" cy="0.5" r="0.5">
+          <stop offset="0" stopColor="#ffffff" stopOpacity="0.05" />
+          <stop offset="1" stopColor="#ffffff" stopOpacity="0" />
+        </radialGradient>
+        <filter id="tw-glow" x="-50%" y="-50%" width="200%" height="200%">
+          <feGaussianBlur stdDeviation="6" />
+        </filter>
+      </defs>
+      {/* the floor: a dark plate, a soft light in its middle, hairline cells */}
+      <polygon points={pt([P(0, 0), P(0, nt), P(nv, nt), P(nv, 0)])} fill="url(#tw-floor)" stroke="rgba(255,255,255,0.08)" />
+      <ellipse cx={P(nv / 2, nt / 2)[0]} cy={P(nv / 2, nt / 2)[1]} rx={(nv + nt) * cw * 0.55} ry={(nv + nt) * chh * 0.55} fill="url(#tw-pool)" />
       {Array.from({ length: nv + 1 }, (_, i) => (
-        <line key={`r${i}`} x1={P(i, 0)[0]} y1={P(i, 0)[1]} x2={P(i, nt)[0]} y2={P(i, nt)[1]} stroke="#16232a" />
+        <line key={`r${i}`} x1={P(i, 0)[0]} y1={P(i, 0)[1]} x2={P(i, nt)[0]} y2={P(i, nt)[1]} stroke="rgba(255,255,255,0.045)" />
       ))}
       {Array.from({ length: nt + 1 }, (_, j) => (
-        <line key={`c${j}`} x1={P(0, j)[0]} y1={P(0, j)[1]} x2={P(nv, j)[0]} y2={P(nv, j)[1]} stroke="#16232a" />
+        <line key={`c${j}`} x1={P(0, j)[0]} y1={P(0, j)[1]} x2={P(nv, j)[0]} y2={P(nv, j)[1]} stroke="rgba(255,255,255,0.045)" />
       ))}
       {cells.map(({ i, j, l }) => {
         if (!l) return null;
         const k = Math.log10(1 + l.volume) / Math.log10(1 + g.maxL);
-        const h = grown ? 4 + k * TALL : 2;
+        const h = grown ? 3 + k * TALL : 1.5;
         const on = lit(l);
         // colour is meaning: green when the stock rose today, red when it fell, grey when unknown; brighter the bigger the move
         const ch = g.top[j]!.change;
-        const c = ch == null ? "#7d8a83" : `color-mix(in srgb, ${ch >= 0 ? "#6fe7a8" : "#ff4560"} ${Math.round(55 + Math.min(45, Math.abs(ch) * 9))}%, #1f1f1f)`;
-        const g0 = 0.14, a = P(i + g0, j + g0), b = P(i + g0, j + 1 - g0), d = P(i + 1 - g0, j + g0), e = P(i + 1 - g0, j + 1 - g0);
+        const base = ch == null ? "#6b737d" : ch >= 0 ? "#6fe7a8" : "#ff4560";
+        const c = ch == null ? base : `color-mix(in srgb, ${base} ${Math.round(58 + Math.min(42, Math.abs(ch) * 9))}%, #23262b)`;
+        const g0 = 0.16, a = P(i + g0, j + g0), b = P(i + g0, j + 1 - g0), d = P(i + 1 - g0, j + g0), e = P(i + 1 - g0, j + 1 - g0);
         const up = (q: readonly [number, number]) => [q[0], q[1] - h] as const;
+        const top = pt([up(a), up(b), up(e), up(d)]);
+        const hot = lead.has(`${l.venue}|${l.token}`);
         return (
-          <g key={`${i}-${j}`} opacity={on ? 1 : 0.16} style={{ transition: "opacity .3s" }}>
+          <g key={`${i}-${j}`} opacity={on ? 1 : 0.12} style={{ transition: "opacity .3s" }}>
             <title>{`${g.top[j]!.symbol} on ${l.venue}: ${usd(l.volume)} in 24h`}</title>
-            <polygon points={pt([d, e, up(e), up(d)])} fill={`color-mix(in srgb, ${c} 45%, #05090a)`} />
-            <polygon points={pt([b, e, up(e), up(b)])} fill={`color-mix(in srgb, ${c} 28%, #05090a)`} />
-            <polygon points={pt([up(a), up(b), up(e), up(d)])} fill={c} fillOpacity={0.92} />
+            {/* a short shadow on the floor, to the front-right */}
+            <polygon points={pt([d, e, [e[0] + h * 0.18, e[1] + h * 0.06], [d[0] + h * 0.18, d[1] + h * 0.06]])} fill="#000" opacity={0.35} />
+            {/* left face lit, right face in shade, each darkening to the floor */}
+            <polygon points={pt([d, e, up(e), up(d)])} fill={`color-mix(in srgb, ${c} 62%, #06080a)`} />
+            <polygon points={pt([d, e, up(e), up(d)])} fill="url(#tw-shade)" />
+            <polygon points={pt([b, e, up(e), up(b)])} fill={`color-mix(in srgb, ${c} 36%, #06080a)`} />
+            <polygon points={pt([b, e, up(e), up(b)])} fill="url(#tw-shade)" />
+            {hot && on && <polygon points={top} fill={c} opacity={0.55} filter="url(#tw-glow)" />}
+            <polygon points={top} fill={c} stroke="rgba(255,255,255,0.28)" strokeWidth={0.6} />
+            {/* the front edge catches the light */}
+            <line x1={up(e)[0]} y1={up(e)[1]} x2={e[0]} y2={e[1]} stroke="rgba(255,255,255,0.12)" strokeWidth={0.6} />
           </g>
         );
       })}
       {g.vs.map((v, i) => {
         const [x, y] = P(i + 0.5, 0);
+        const ly = vRows[i]!;
+        const on = nodeOn("venue", v.id);
         return (
-          <g key={v.id} className="cursor-pointer" opacity={nodeOn("venue", v.id) ? 1 : 0.35} onMouseEnter={() => setHover({ kind: "venue", id: v.id })} onClick={() => pick({ kind: "venue", id: v.id })}>
-            <rect x={x - 190} y={y - 14} width={180} height={28} fill="transparent" />
-            <text x={x - 40} y={y + 4} textAnchor="end" className="fill-text text-[12.5px] font-medium">
+          <g key={v.id} className="cursor-pointer" opacity={on ? 1 : 0.3} onMouseEnter={() => setHover({ kind: "venue", id: v.id })} onClick={() => pick({ kind: "venue", id: v.id })}>
+            <rect x={0} y={ly - 13} width={LX + 30} height={26} fill="transparent" />
+            <path d={`M${LX + 16},${ly} L${x - 18},${ly} L${x - 6},${y}`} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth={0.8} />
+            <circle cx={x - 6} cy={y} r={1.8} fill="rgba(255,255,255,0.4)" />
+            <foreignObject x={LX - 7} y={ly - 8} width={16} height={16}>
+              <VenueMark id={v.id} color="#3a4049" size={15} />
+            </foreignObject>
+            <text x={LX - 13} y={ly + 3} textAnchor="end" className="fill-text text-[9.5px]">
               {v.id}
             </text>
-            <foreignObject x={x - 33} y={y - 11} width={22} height={22}>
-              <VenueMark id={v.id} color={g.color.get(v.id)!} size={20} />
-            </foreignObject>
           </g>
         );
       })}
       {g.top.map((s, j) => {
         const id = s.token.toLowerCase();
-        const [x, y] = P(0, j + 0.5);
+        const [x, y] = P(nv, j + 0.5);
+        const ly = tRows[j]!;
+        const on = nodeOn("stock", id);
+        const ch = s.change;
         return (
-          <g key={id} className="cursor-pointer" opacity={nodeOn("stock", id) ? 1 : 0.35} onMouseEnter={() => setHover({ kind: "stock", id })} onClick={() => pick({ kind: "stock", id })}>
-            <rect x={x + 8} y={y - 22} width={110} height={22} fill="transparent" />
-            <text x={x + 12} y={y - 6} className="fill-text font-mono text-[12px] font-semibold">
+          <g key={id} className="cursor-pointer" opacity={on ? 1 : 0.3} onMouseEnter={() => setHover({ kind: "stock", id })} onClick={() => pick({ kind: "stock", id })}>
+            <rect x={RX - 20} y={ly - 10} width={W - RX + 20} height={20} fill="transparent" />
+            <path d={`M${x + 4},${y + 2} L${RX - 26},${ly} L${RX - 14},${ly}`} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth={0.8} />
+            <text x={RX - 8} y={ly + 4} className="fill-text font-mono text-[9px] font-semibold">
               {s.symbol}
             </text>
+            {ch != null && (
+              <text x={W - 4} y={ly + 4} textAnchor="end" className="font-mono text-[8.5px]" fill={ch >= 0 ? "#6fe7a8" : "#ff4560"}>
+                {`${ch >= 0 ? "+" : ""}${ch.toFixed(1)}%`}
+              </text>
+            )}
           </g>
         );
       })}
       {!act && (
-        <text x={W - 12} y={VH - 12} textAnchor="end" className="fill-muted font-mono text-[12px]">
+        <text x={12} y={28} className="fill-muted font-mono text-[8.5px]" opacity={0.7}>
           height = 24h volume, log scale · green rose today, red fell
         </text>
       )}

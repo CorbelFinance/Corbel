@@ -20,7 +20,7 @@ const price = (v: number) => (v >= 1 ? `$${v.toLocaleString("en", { maximumFract
 /** The column count whose drawing best matches the space's shape, tried rather than guessed. */
 function fit(list: T[], aspect: number) {
   let best = layoutCols(list, 20), score = 1e9;
-  for (let c = 12; c <= 90; c += 2) {
+  for (let c = 12; c <= 90; c++) {
     const g = layoutCols(list, c);
     const a = (g.cols * CW) / (g.rows * CH + 8);
     const s = Math.abs(Math.log(a / aspect));
@@ -38,10 +38,11 @@ function layoutCols(list: T[], cols: number) {
   const n = list.length || 1;
   const COLS = cols;
   const peak = Math.max(2, Math.min(COLS - 3, Math.round((COLS * up.length) / n)));
-  // column heights: a ridge rising to the peak and falling after it, scaled so every token gets a cell
+  // column heights: a broad ridge rising to the peak and falling after it, scaled so every token gets a cell; the
+  // slopes stay full (no long empty corners) on a quiet day with few tokens as on a busy one
   const shape = Array.from({ length: COLS }, (_, c) => {
     const u = c <= peak ? (c + 1) / (peak + 1) : (COLS - c) / (COLS - peak);
-    return Math.max(0.08, u ** 1.15 * (0.85 + 0.15 * Math.sin(c * 1.7)));
+    return Math.max(0.5, u ** 0.4 * (0.9 + 0.1 * Math.sin(c * 1.7)));
   });
   // exact column heights: each slope's cells add up to its count (largest remainder), so no token is left over
   // and none lands on a cell another one holds

@@ -62,7 +62,7 @@ async function state() {
 }
 
 export async function GET(req: Request) {
-  if (!devchain()?.launchpad) return Response.json({ mode: "off", error: "The launchpad is not deployed yet. On localhost it runs on the local test chain." }, { status: 503 });
+  if (!devchain()?.launchpad) return Response.json({ mode: "off", error: "The launchpad is not deployed yet. On localhost it runs on the local test chain." });
   const g = await guardWait(req, "account");
   if ("blocked" in g) return g.blocked;
   try {

@@ -10,6 +10,7 @@ import { MANDATE_DEMO, factText } from "@corbel/config";
 import { cx } from "@corbel/ui";
 import { CopyButton } from "../docs/CopyButton";
 import { Instrument, Led, Meter, Readout, Seg, fmtNum } from "./kit";
+import { useUnits } from "./useNet";
 
 const num = (s: string, d = 0) => {
   const v = Number(s.replace(/,/g, ""));
@@ -257,6 +258,7 @@ export function OrderPlanner() {
 
 /** Agents · Limits: the one-hour delay on raising a limit, drawn on a timeline you can scrub. */
 export function LimitDelay() {
+  const U = useUnits();
   const [now, setNow] = useState("1,000");
   const [next, setNext] = useState("2,500");
   const [min, setMin] = useState(0);
@@ -277,8 +279,8 @@ export function LimitDelay() {
       foot={<span>The delay is a design target, not yet enforced on a deployed contract</span>}
     >
       <div className="grid gap-4 border-b border-line p-4 sm:grid-cols-2">
-        <Field id="ld-now" label="Per-trade cap now" value={now} onChange={setNow} suffix="USDG" />
-        <Field id="ld-next" label="Owner asks for" value={next} onChange={setNext} suffix="USDG" />
+        <Field id="ld-now" label="Per-trade cap now" value={now} onChange={setNow} suffix={U.usd} />
+        <Field id="ld-next" label="Owner asks for" value={next} onChange={setNext} suffix={U.usd} />
       </div>
       <div className="border-b border-line p-4">
         <label htmlFor="ld-min" className="font-medium text-[12px] uppercase tracking-[0.08em] text-muted">
@@ -308,7 +310,7 @@ export function LimitDelay() {
       <div className="grid grid-cols-2 gap-px bg-line">
         <Readout
           label="Cap the agent can use"
-          value={`${fmtNum(eff, 2)} USDG`}
+          value={`${fmtNum(eff, 2)} ${U.usd}`}
           tone={applied ? "good" : undefined}
           sub={
             raising
@@ -376,6 +378,7 @@ const PRESET_MANDATES = [
 
 /** Agents · Mandate: draft the rules and see what they allow on the worst day, the worst month, and when the agent cheats. */
 export function MandateBuilder() {
+  const U = useUnits();
   const [cap, setCap] = useState("1,000");
   const [budget, setBudget] = useState("2,000");
   const [slip, setSlip] = useState("1");
@@ -433,16 +436,16 @@ export function MandateBuilder() {
     const json = JSON.stringify(
       {
         draft: true,
-        assets: ["USDG", "WETH", "ETH"],
-        perTradeCap: { USDG: capN },
-        dailyBudget: { USDG: budgetN },
+        assets: [U.usd, U.wrapped, U.native],
+        perTradeCap: { [U.usd]: capN },
+        dailyBudget: { [U.usd]: budgetN },
         maxSlippagePct: slipN,
         maxPoolFeePct: POOL_FEE_CAP * 100,
         unknownHooks: false,
         weekdaysOnly: weekdays,
         cooldownMinutes: coolN,
         drawdownStopPct: stopN,
-        bond: { USDG: bondN },
+        bond: { [U.usd]: bondN },
         slashPerViolationPct: SLASH * 100,
         freezeAfterViolations: FREEZE,
       },
@@ -467,7 +470,7 @@ export function MandateBuilder() {
       rogue,
       json,
     };
-  }, [cap, budget, slip, bond, cool, stop, weekdays]);
+  }, [cap, budget, slip, bond, cool, stop, weekdays, U.usd, U.wrapped, U.native]);
 
   const pick = (id: string) => {
     const x = PRESET_MANDATES.find((p) => p.id === id)!;
@@ -577,7 +580,7 @@ export function MandateBuilder() {
               label="Per-trade cap"
               value={cap}
               onChange={touch(setCap)}
-              suffix="USDG"
+              suffix={U.usd}
               hint="The most one trade may spend."
             />
             <Field
@@ -585,7 +588,7 @@ export function MandateBuilder() {
               label="Daily budget"
               value={budget}
               onChange={touch(setBudget)}
-              suffix="USDG"
+              suffix={U.usd}
               hint="The most it may spend in a day."
             />
             <Field
@@ -601,7 +604,7 @@ export function MandateBuilder() {
               label="Agent bond"
               value={bond}
               onChange={touch(setBond)}
-              suffix="USDG"
+              suffix={U.usd}
               hint="The agent's own deposit. You are paid from it when it breaks a rule."
             />
             <Field
@@ -679,8 +682,8 @@ export function MandateBuilder() {
                     Number.isFinite(m.coverDays) ? `${fmtNum(m.coverDays, 1)} days` : "—",
                     m.coverDays >= 7 ? "text-leaf" : "text-flesh",
                   ],
-                  ["Worst day", `${fmtNum(m.leakDay, 0)} USDG`, "text-flesh"],
-                  [`Worst ${m.days} days`, `${fmtNum(m.leakMonth, 0)} USDG`, "text-flesh"],
+                  ["Worst day", `${fmtNum(m.leakDay, 0)} ${U.usd}`, "text-flesh"],
+                  [`Worst ${m.days} days`, `${fmtNum(m.leakMonth, 0)} ${U.usd}`, "text-flesh"],
                 ] as const
               ).map(([k, v, c]) => (
                 <div key={k} className="bg-[#0e0e0e] px-4 py-2.5">
@@ -811,6 +814,7 @@ function TradeCard({
   bond: number;
   guardHref: string;
 }) {
+  const U = useUnits();
   const [amount, setAmount] = useState(250);
   const [spent, setSpent] = useState(0);
   const [move, setMove] = useState(0.5);
@@ -818,7 +822,7 @@ function TradeCard({
   const [weekend, setWeekend] = useState(false);
   const [approved, setApproved] = useState(true);
   const rules: [string, boolean, string][] = [
-    ["Asset on the list", true, "USDG is listed"],
+    ["Asset on the list", true, `${U.usd} is listed`],
     ["Size", amount <= cap, `${fmtNum(amount, 0)} against a cap of ${fmtNum(cap, 0)}`],
     ["Daily budget", spent + amount <= budget, `${fmtNum(spent + amount, 0)} of ${fmtNum(budget, 0)} today`],
     ["Price from mark", move <= slip, `${move}% against ${slip}%`],
@@ -847,7 +851,7 @@ function TradeCard({
       <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-3">
           <Btns
-            label="The agent wants to spend (USDG)"
+            label={`The agent wants to spend (${U.usd})`}
             value={amount}
             opts={[50, 250, 1000, 2500]}
             unit=""
@@ -888,7 +892,7 @@ function TradeCard({
           </div>
         </div>
         <div className="rounded-xl border border-line">
-          <p className="border-b border-line px-4 py-2.5 font-mono text-[12.5px] text-text">{`Agent → buy with ${fmtNum(amount, 0)} USDG`}</p>
+          <p className="border-b border-line px-4 py-2.5 font-mono text-[12.5px] text-text">{`Agent → buy with ${fmtNum(amount, 0)} ${U.usd}`}</p>
           <ol className="px-4 py-2 text-[12.5px]">
             {rules.map(([k, pass, why], i) => {
               const reached = first < 0 || i <= first;
@@ -912,7 +916,7 @@ function TradeCard({
           <p className={cx("border-t border-line px-4 py-2.5 text-[13px]", ok ? "text-leaf" : "text-flesh")}>
             {ok
               ? "Every rule passes: the trade is made."
-              : `Stopped at “${rules[first]![0]}”. Nothing is swapped, ${fmtNum(bond * SLASH, 0)} USDG of the bond goes to you.`}
+              : `Stopped at “${rules[first]![0]}”. Nothing is swapped, ${fmtNum(bond * SLASH, 0)} ${U.usd} of the bond goes to you.`}
           </p>
           <a
             href={guardHref}

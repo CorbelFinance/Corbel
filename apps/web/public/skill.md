@@ -51,6 +51,14 @@ GET /api/radar?limit=<1-50>&kind=<v2|v4>   the newest pools, the launcher's pool
 GET /api/trending                          the busiest tokens of the last day; rows with fake volume are listed apart in `wash`
 GET /api/launches                          launch outcomes: funded, drained and empty pools, by the method shown on the page
 
+## 6. Test a plan before real money
+
+GET /api/crashtest                 Agent Runs going now and finished, with result, trades and refused actions
+GET /api/crashtest?id=<id>         one run: the plan, its rules, the paper book, the equity curve and the hash-chained log
+
+An Agent Run is a free paper run: a person writes a plan, an AI agent trades it on live quotes under set rules (size,
+score line, stock premium line, stop), and three refused actions freeze it. Starting one needs a wallet sign-in on
+corbel.finance/app/agents/agent-run. Use a finished run to show the user how a plan behaved before they fund an agent.
 ## How to talk to the user
 
 - Say what the check found in one plain sentence, then the reason: "You can sell it, but the owner can still mint."

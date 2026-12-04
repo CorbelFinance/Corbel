@@ -59,7 +59,7 @@ async function state() {
 }
 
 export async function GET(req: Request) {
-  if (!devchain()) return Response.json({ mode: "off", error: "Orders are not deployed yet. On localhost they run on the local test chain." }, { status: 503 });
+  if (!devchain()) return Response.json({ mode: "off", error: "Orders are not deployed yet. On localhost they run on the local test chain." });
   const g = await guardWait(req, "account");
   if ("blocked" in g) return g.blocked;
   try {

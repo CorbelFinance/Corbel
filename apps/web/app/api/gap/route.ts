@@ -3,6 +3,8 @@ import { keccak256 } from "viem";
 import { stockCandidates, v4PoolsBetween } from "@corbel/indexer";
 import { guardWait } from "@/lib/guard";
 import { store } from "@/lib/store";
+import { followSnap, keepSnap, loadSnap } from "@/lib/snapshot";
+import { follows } from "@/lib/role";
 import { gapHistory, gapNote, recordWeekend, settle, storeRebuilt, waitingForOpen, weeksOf } from "@/lib/gapHistory";
 import { rebuildToken, type Bar } from "@/lib/gapBackfill";
 import { asBackground } from "@corbel/data/chain";
@@ -17,10 +19,23 @@ export const runtime = "nodejs";
  */
 const TTL = 600_000;
 const TOKENS = 80;
-export type GapRow = { token: string; symbol: string; name: string; chain: number; liquidity: number | null; pool: "v2" | "v4"; base: string; close: number | null; closeAt: number | null; last: number | null; gap: number | null };
+/**
+ * `chain` is the price of ONE SHARE: Robinhood stock tokens pass dividends on by raising a multiplier in the token
+ * (ERC-8056 `uiMultiplier`, 1e18 = 1), so one token stands for `mult` shares and its pool price is divided by it before
+ * it meets the share's close (3 Dec 2026: MCD read +2.0% where the share gap was +1.5%; one token stands for 8 shares).
+ * `perToken` keeps the pool's own price. `deep`: a $1,000 sale keeps 97% of its value (v4, where reserves are not read).
+ */
+export type GapRow = { token: string; symbol: string; name: string; chain: number; perToken: number; mult: number; liquidity: number | null; deep: boolean | null; pool: "v2" | "v4"; base: string; close: number | null; closeAt: number | null; last: number | null; gap: number | null };
+const MULT_ABI = [{ type: "function", name: "uiMultiplier", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }] as const;
+/** The token's dividend multiplier, 1 when the token has none. */
+async function multOf(client: NonNullable<ReturnType<typeof getClient>>, token: string): Promise<number> {
+  const m = await client.readContract({ address: token as `0x${string}`, abi: MULT_ABI, functionName: "uiMultiplier" }).catch(() => null);
+  const v = m === null ? 1 : Number(m) / 1e18;
+  return v > 0 && Number.isFinite(v) ? v : 1;
+}
 type Snap = { at: number; rows: GapRow[]; source: string; ms: number };
 const G = globalThis as unknown as { __corbelGap?: { snap: Snap | null; running: Promise<void> | null; err: string | null; timer: ReturnType<typeof setInterval> | null } };
-const state = (G.__corbelGap ??= { snap: null, running: null, err: null, timer: null });
+const state = (G.__corbelGap ??= { snap: loadSnap<Snap>("gap"), running: null, err: null, timer: null });
 
 /**
  * Closes already read, kept on disk: a close changes once a day, so one good read a day is enough and a restart must not forget it.
@@ -41,17 +56,35 @@ const closes = {
 };
 
 async function lastClose(symbol: string) {
-  // read at most every three hours per symbol; between reads the stored close stands
-  if (closes.fresh(symbol)) return closes.get(symbol) ?? null;
-  for (let i = 0; i < 3; i++) {
-    const r = await readClose(symbol).catch(() => null);
-    if (r) {
-      closes.set(symbol, r);
-      return r;
-    }
-    await new Promise((res) => setTimeout(res, 1500 * (i + 1)));
-  }
+  if (!closes.fresh(symbol)) wantClose(symbol);
   return closes.get(symbol) ?? null;
+}
+
+const closeQ = (globalThis as unknown as { __corbelCloseQ?: { q: string[]; running: boolean } }).__corbelCloseQ ??= { q: [], running: false };
+/** Reads stale closes in the background, one symbol at a time, at most two tries each; a refresh never waits on it. */
+function wantClose(symbol: string) {
+  if (!closeQ.q.includes(symbol)) closeQ.q.push(symbol);
+  if (closeQ.running) return;
+  closeQ.running = true;
+  void (async () => {
+    try {
+      while (closeQ.q.length) {
+        const sym = closeQ.q.shift()!;
+        if (closes.fresh(sym)) continue;
+        for (let i = 0; i < 2; i++) {
+          const r = await readClose(sym).catch(() => null);
+          if (r) {
+            closes.set(sym, r);
+            break;
+          }
+          await new Promise((res) => setTimeout(res, 3000));
+        }
+        await new Promise((res) => setTimeout(res, 800));
+      }
+    } finally {
+      closeQ.running = false;
+    }
+  })();
 }
 
 /** Daily bars (day, open, close) for about half a year, oldest first. */
@@ -90,7 +123,8 @@ async function rebuildPast(client: NonNullable<ReturnType<typeof getClient>>, st
       if (gapNote.get(`done:${s.symbol}`)) continue;
       const bars = await readBars(s.symbol).catch(() => []);
       if (!bars.length) continue;
-      const rows = await asBackground(() => rebuildToken(client, s, bars, weeksOf(s.symbol), before, head)).catch((e: unknown) => (console.error("[gap rebuild]", s.symbol, redact(e)), null));
+      const mult = await multOf(client, s.address);
+      const rows = await asBackground(() => rebuildToken(client, { ...s, mult }, bars, weeksOf(s.symbol), before, head)).catch((e: unknown) => (console.error("[gap rebuild]", s.symbol, redact(e)), null));
       if (rows === null) continue;
       storeRebuilt(rows);
       gapNote.set(`done:${s.symbol}`, String(Date.now()));
@@ -115,6 +149,12 @@ async function readClose(symbol: string): Promise<{ close: number; at: number; l
 }
 
 function refresh() {
+  // a web process never scans: it takes what the worker last wrote (lib/role)
+  if (follows()) {
+    const s = followSnap<Snap>("gap");
+    if (s) state.snap = s;
+    return Promise.resolve();
+  }
   if (state.running) return state.running;
   const client = getClient(process.env.RPC_URL);
   const stocks = stockCandidates(TOKENS);
@@ -123,8 +163,12 @@ function refresh() {
     return Promise.resolve();
   }
   const t0 = Date.now();
-  state.running = (async () => {
+  let step = "eth";
+  // a refresh that hangs on one read must not hold the table forever (2 Dec 2026: 202 for two hours on live)
+  const cap = new Promise<never>((_, no) => setTimeout(() => no(new Error(`gap refresh over 15 min at ${step}`)), 900_000).unref?.());
+  state.running = Promise.race([cap, (async () => {
     const usd = await readEthUsd(client).catch(() => 0);
+    step = "code";
     // only tokens that run the issuer's code: a lookalike copies the name, never the code
     const issued = (
       await Promise.all(
@@ -136,7 +180,14 @@ function refresh() {
     ).filter((s): s is NonNullable<typeof s> => !!s);
     // past weekends, rebuilt once per symbol in the background (never blocks this refresh)
     void rebuildPast(client, issued.map((s) => ({ address: s.address, symbol: s.symbol, decimals: s.decimals ?? null })));
+    step = "multipliers";
+    const mults = new Map<string, number>();
+    for (let i = 0; i < issued.length; i += 8) {
+      const got = await Promise.all(issued.slice(i, i + 8).map(async (s) => [s.address.toLowerCase(), await multOf(client, s.address)] as const));
+      for (const [a, m] of got) mults.set(a, m);
+    }
     const rows: GapRow[] = [];
+    step = `prices (${issued.length})`;
     for (let i = 0; i < issued.length; i += 4) {
       const got = await Promise.all(
         issued.slice(i, i + 4).map(async (s) => {
@@ -144,6 +195,7 @@ function refresh() {
           let price = mid?.price ?? null;
           let pool: "v2" | "v4" = "v2";
           let liquidity: number | null = mid?.liquidity ?? null;
+          let deep: boolean | null = liquidity !== null ? liquidity >= 1000 : null;
           let base = mid?.base ?? "USDG";
           if (!mid) {
             // no V2 pair: sell a hundredth of a token to USDG through every route (v4 included); tiny, so the price is near mid
@@ -155,24 +207,36 @@ function refresh() {
             pool = "v4";
             liquidity = null;
             base = "USDG";
+            // depth: sell $1,000 worth through the same routes; a pool that keeps 97% of it carries a trade
+            if (price > 0) {
+              const big = BigInt(Math.floor((1000 / price) * 1e6)) * 10n ** BigInt(Math.max(0, (s.decimals ?? 18) - 6));
+              const qb = await quote(client, s.address as `0x${string}`, RH.USDG as `0x${string}`, big, { v4PoolsBetween }).catch(() => null);
+              const bb = qb && qb.best !== null && qb.best >= 0 ? qb.routes[qb.best] : null;
+              deep = bb?.ok && bb.amountOut !== null ? Number(bb.amountOut) / 1e6 >= 970 : false;
+            }
           }
           if (price === null) return null;
-          return { token: s.address, symbol: s.symbol, name: s.name, chain: price, liquidity, pool, base, close: ref?.close ?? null, closeAt: ref?.at ?? null, last: ref?.last ?? null, gap: ref ? price / ref.close - 1 : null };
+          const mult = mults.get(s.address.toLowerCase()) ?? 1;
+          const share = price / mult;
+          return { token: s.address, symbol: s.symbol, name: s.name, chain: share, perToken: price, mult, liquidity, deep, pool, base, close: ref?.close ?? null, closeAt: ref?.at ?? null, last: ref?.last ?? null, gap: ref ? share / ref.close - 1 : null };
         }),
       );
       for (const r of got) if (r) rows.push(r);
     }
     rows.sort((a, b) => (b.liquidity ?? -1) - (a.liquidity ?? -1));
     state.snap = { at: Date.now(), rows, source: "public chart data (delayed)", ms: Date.now() - t0 };
+    keepSnap("gap", state.snap);
+    console.log(`[api/gap] ${rows.length} rows in ${Date.now() - t0} ms`);
+    step = "history";
     try {
       // only pools that can carry a trade: a thin pool's price is a signal, not a gap (the same rule as the desk)
-      recordWeekend(Date.now(), rows.filter((r) => (r.liquidity !== null ? r.liquidity >= 1000 : r.gap !== null && Math.abs(r.gap) <= 0.25)));
+      recordWeekend(Date.now(), rows.filter((r) => r.deep === true));
       await settleWeekends();
     } catch (e) {
       console.error("[api/gap] history", redact(e));
     }
     state.err = null;
-  })()
+  })()])
     .catch((e) => {
       console.error("[api/gap]", redact(e));
       state.err = "The chain did not answer. Try again in a minute.";
@@ -199,6 +263,7 @@ async function handle() {
 }
 
 export async function GET(req: Request) {
+  if ((await import("@/lib/net")).netOf(req) === "elysium") return Response.json({ chain: "elysium", rows: [] });
   const g = await guardWait(req, "stocks");
   if ("blocked" in g) return g.blocked;
   try {

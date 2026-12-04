@@ -52,7 +52,7 @@ async function eligible(): Promise<Pick[]> {
 
 export async function GET(req: Request) {
   const d = devchain();
-  if (!d?.basket || !devClient()) return Response.json({ mode: "off", error: "Baskets run on the test fork until the contract is deployed." }, { status: 503 });
+  if (!d?.basket || !devClient()) return Response.json({ mode: "off", error: "Baskets open when their contract is deployed on Robinhood Chain." });
   const g = await guardWait(req, "account");
   if ("blocked" in g) return g.blocked;
   try {

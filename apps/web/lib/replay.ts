@@ -8,7 +8,11 @@
  * and the function it was in. When that contract's source is verified, the reason is found in the source and the
  * exact line is returned with the lines around it.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { limitedFetch } from "@corbel/data/chain";
+
+/** Which network a replay reads: Robinhood Chain by default, Elysium when the request asks for it. */
+const NETCTX = new AsyncLocalStorage<{ rpc: string; chain: number; name: string }>();
 import { decodeAbiParameters, toFunctionSelector, type Hex } from "viem";
 
 export type Layer = { contract: string; fn: string | null; error: string; args: string[]; explain: string };
@@ -31,12 +35,14 @@ export type Replay =
       stoppedBy: { contract: string; name: string | null; verified: boolean } | null;
       code: CodeLine[];
       raw: string | null;
+      /** what the transaction tried to sell, read from its own calldata, so a fresh route can be prepared (roadmap "A retry, ready") */
+      sale?: { token: string; raw: string; amount: string; symbol: string | null } | null;
     };
 
 // through the shared RPC gate: its lanes, its limits and its other endpoints when one node refuses
-const RPC = () => (process.env.RPC_URLS ?? process.env.RPC_URL ?? "").split(",")[0]!.split("#")[0]!.trim();
+const RPC = () => NETCTX.getStore()?.rpc ?? (process.env.RPC_URLS ?? process.env.RPC_URL ?? "").split(",")[0]!.split("#")[0]!.trim();
 const SOURCES = () => (process.env.SOURCES_URL ?? "https://sourcify.dev/server").replace(/\/$/, "");
-const CHAIN = 4663;
+const chainId = () => NETCTX.getStore()?.chain ?? 4663;
 
 type RpcErr = { code: number; message: string; data?: unknown };
 async function rpc<T>(method: string, params: unknown[]): Promise<{ result?: T; error?: RpcErr }> {
@@ -163,11 +169,11 @@ const srcCache = (G.__corbelSrc ??= new Map());
 /** The verified source of a contract, if any. A verified source never changes; a miss is asked again after a day. */
 export async function sourceOf(address: string): Promise<Src> {
   const key = address.toLowerCase();
-  const hit = srcCache.get(key);
+  const hit = srcCache.get(`${chainId()}:${key}`);
   if (hit && (hit.v || Date.now() - hit.at < 86_400_000)) return hit.v;
   let v: Src = null;
   try {
-    const r = await fetch(`${SOURCES()}/v2/contract/${CHAIN}/${key}?fields=sources,abi,compilation`, { signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(`${SOURCES()}/v2/contract/${chainId()}/${key}?fields=sources,abi,compilation`, { signal: AbortSignal.timeout(15_000) });
     if (r.ok) {
       const j = (await r.json()) as { sources?: Record<string, { content: string }>; abi?: { type: string; name?: string; inputs?: { type: string }[] }[]; compilation?: { name?: string } };
       const sources = Object.fromEntries(Object.entries(j.sources ?? {}).map(([f, s]) => [f, s.content]));
@@ -181,6 +187,7 @@ export async function sourceOf(address: string): Promise<Src> {
   const ek = process.env.EXPLORER_KEY ?? process.env.XCHECK_BS_KEY;
   if (!v && ek) {
     try {
+      if (chainId() !== 4663) return null;
       const r = await fetch(`${process.env.EXPLORER_API_URL ?? ""}/4663/api/v2/smart-contracts/${address.toLowerCase()}?apikey=${ek}`, { signal: AbortSignal.timeout(15_000) });
       if (r.ok) {
         const j = (await r.json()) as { name?: string; file_path?: string; source_code?: string; additional_sources?: { file_path: string; source_code: string }[]; abi?: { type: string; name?: string; inputs?: { type: string }[] }[] };
@@ -195,7 +202,7 @@ export async function sourceOf(address: string): Promise<Src> {
     }
   }
   if (srcCache.size > 500) srcCache.delete(srcCache.keys().next().value!);
-  srcCache.set(key, { at: Date.now(), v });
+  srcCache.set(`${chainId()}:${key}`, { at: Date.now(), v });
   return v;
 }
 
@@ -219,6 +226,69 @@ export function findLines(sources: Record<string, string>, error: string, around
 }
 
 // ---------------------------------------------------------------------------------------------------- the replay
+const NATIVE_IN = "0x0000000000000000000000000000000000000000";
+const SEL = {
+  urDeadline: toFunctionSelector("execute(bytes,bytes[],uint256)"),
+  ur: toFunctionSelector("execute(bytes,bytes[])"),
+  v2Tokens: toFunctionSelector("swapExactTokensForTokens(uint256,uint256,address[],address,uint256)"),
+  v2Eth: toFunctionSelector("swapExactTokensForETH(uint256,uint256,address[],address,uint256)"),
+  v2TokensFee: toFunctionSelector("swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)"),
+  v2EthFee: toFunctionSelector("swapExactTokensForETHSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)"),
+};
+const POOL_KEY = { type: "tuple", components: [{ name: "currency0", type: "address" }, { name: "currency1", type: "address" }, { name: "fee", type: "uint24" }, { name: "tickSpacing", type: "int24" }, { name: "hooks", type: "address" }] } as const;
+
+/**
+ * The token and raw amount a swap transaction put in, read from its calldata: a V2 router call, or a Universal Router
+ * execute with a V4, V3 or V2 exact-in swap. Null for anything else (the replay then offers no retry).
+ */
+export function saleOf(input: string): { token: string; raw: string } | null {
+  try {
+    const sel = input.slice(0, 10).toLowerCase() as Hex;
+    const body = `0x${input.slice(10)}` as Hex;
+    if ([SEL.v2Tokens, SEL.v2Eth, SEL.v2TokensFee, SEL.v2EthFee].includes(sel)) {
+      const [amountIn, , path] = decodeAbiParameters([{ type: "uint256" }, { type: "uint256" }, { type: "address[]" }, { type: "address" }, { type: "uint256" }], body);
+      return { token: (path as string[])[0]!.toLowerCase(), raw: (amountIn as bigint).toString() };
+    }
+    if (sel !== SEL.urDeadline && sel !== SEL.ur) return null;
+    const [commands, inputs] = sel === SEL.urDeadline ? decodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }, { type: "uint256" }], body) : decodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], body);
+    const cmds = (commands as string).slice(2).match(/../g) ?? [];
+    for (let i = 0; i < cmds.length; i++) {
+      const c = parseInt(cmds[i]!, 16) & 0x3f;
+      const inp = (inputs as Hex[])[i]!;
+      if (c === 0x10) {
+        // V4_SWAP: actions + params; the first exact-in swap names what goes in
+        const [actions, params] = decodeAbiParameters([{ type: "bytes" }, { type: "bytes[]" }], inp);
+        const acts = (actions as string).slice(2).match(/../g) ?? [];
+        for (let j = 0; j < acts.length; j++) {
+          const a = parseInt(acts[j]!, 16);
+          if (a === 0x06) {
+            const [p] = decodeAbiParameters([{ type: "tuple", components: [{ name: "poolKey", ...POOL_KEY }, { name: "zeroForOne", type: "bool" }, { name: "amountIn", type: "uint128" }, { name: "amountOutMinimum", type: "uint128" }, { name: "hookData", type: "bytes" }] }], (params as Hex[])[j]!);
+            const q = p as { poolKey: { currency0: string; currency1: string }; zeroForOne: boolean; amountIn: bigint };
+            const token = (q.zeroForOne ? q.poolKey.currency0 : q.poolKey.currency1).toLowerCase();
+            return token === NATIVE_IN ? null : { token, raw: q.amountIn.toString() };
+          }
+          if (a === 0x07) {
+            const [p] = decodeAbiParameters([{ type: "tuple", components: [{ name: "currencyIn", type: "address" }, { name: "path", type: "tuple[]", components: [{ name: "intermediateCurrency", type: "address" }, { name: "fee", type: "uint24" }, { name: "tickSpacing", type: "int24" }, { name: "hooks", type: "address" }, { name: "hookData", type: "bytes" }] }, { name: "amountIn", type: "uint128" }, { name: "amountOutMinimum", type: "uint128" }] }], (params as Hex[])[j]!);
+            const q = p as { currencyIn: string; amountIn: bigint };
+            return q.currencyIn.toLowerCase() === NATIVE_IN ? null : { token: q.currencyIn.toLowerCase(), raw: q.amountIn.toString() };
+          }
+        }
+      }
+      if (c === 0x08) {
+        const [, amountIn, , path] = decodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "uint256" }, { type: "address[]" }, { type: "bool" }], inp);
+        return { token: (path as string[])[0]!.toLowerCase(), raw: (amountIn as bigint).toString() };
+      }
+      if (c === 0x00) {
+        const [, amountIn, , path] = decodeAbiParameters([{ type: "address" }, { type: "uint256" }, { type: "uint256" }, { type: "bytes" }, { type: "bool" }], inp);
+        return { token: `0x${(path as string).slice(2, 42)}`.toLowerCase(), raw: (amountIn as bigint).toString() };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 type Tx = { from: string; to: string | null; input: string; value: string; gas: string; blockNumber: string | null };
 type Receipt = { status: string; gasUsed: string; blockNumber: string };
 
@@ -261,9 +331,14 @@ async function traceOf(hash: string): Promise<{ path: { contract: string; fn: st
   return { path, origin: f };
 }
 
+/** The same replay on Elysium: its public node, its chain id for verified sources. */
+export function replayElysium(hash: string) {
+  return NETCTX.run({ rpc: process.env.ELYSIUM_RPC?.split(",")[0]?.trim() || "https://rpc.elysium.kinetiq.xyz", chain: 99901, name: "Elysium" }, () => replay(hash));
+}
+
 export async function replay(hash: string): Promise<Replay | { error: string }> {
   const [t, r] = await Promise.all([rpc<Tx>("eth_getTransactionByHash", [hash]), rpc<Receipt>("eth_getTransactionReceipt", [hash])]);
-  if (!t.result || !r.result) return { error: "No such transaction on Robinhood Chain (or it is not mined yet)." };
+  if (!t.result || !r.result) return { error: `No such transaction on ${NETCTX.getStore()?.name ?? "Robinhood Chain"} (or it is not mined yet).` };
   const tx = t.result, rc = r.result, block = BigInt(rc.blockNumber);
   if (rc.status === "0x1") return { status: "ok", tx: hash, block: block.toString() };
   if (!tx.to) return { error: "This transaction created a contract: there is no sell to replay." };
@@ -309,5 +384,23 @@ async function finish(hash: string, block: bigint, tx: Tx, on: "trace" | "block-
     stoppedBy = { contract: last.contract, name: src?.name ?? null, verified: !!src };
     if (src && !["no reason", "out of gas"].includes(last.error) && !last.error.startsWith("Panic(")) code = findLines(src.sources, last.error);
   }
-  return { status: "failed", tx: hash, block: block.toString(), from: tx.from, to: tx.to!, replayedOn: on, path, reproduced, outOfGas, layers, stoppedBy, code, raw };
+  const sold = saleOf(tx.input);
+  let sale: { token: string; raw: string; amount: string; symbol: string | null } | null = null;
+  if (sold) {
+    // decimals and symbol of the token sold, so the retry opens with the same human amount
+    const dec = await rpc<string>("eth_call", [{ to: sold.token, data: "0x313ce567" }, "latest"]).catch(() => ({ result: undefined }));
+    const sym = await rpc<string>("eth_call", [{ to: sold.token, data: "0x95d89b41" }, "latest"]).catch(() => ({ result: undefined }));
+    const d = dec.result && dec.result !== "0x" ? Number(BigInt(dec.result)) : 18;
+    let symbol: string | null = null;
+    try {
+      symbol = sym.result && sym.result.length > 130 ? (decodeAbiParameters([{ type: "string" }], sym.result as Hex)[0] as string).slice(0, 24) : null;
+    } catch {
+      symbol = null;
+    }
+    const v = BigInt(sold.raw), base = 10n ** BigInt(d);
+    // every digit kept: the retry must sell exactly what the failed sale tried to (a dust amount was shown as 0.00000000)
+    const frac = (v % base).toString().padStart(d, "0").replace(/0+$/, "");
+    sale = { token: sold.token, raw: sold.raw, amount: `${v / base}${frac ? `.${frac}` : ""}`, symbol };
+  }
+  return { status: "failed", tx: hash, block: block.toString(), from: tx.from, to: tx.to!, replayedOn: on, path, reproduced, outOfGas, layers, stoppedBy, code, raw, sale };
 }

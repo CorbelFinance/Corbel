@@ -5,11 +5,13 @@
  * is off by more than a quarter, or that fewer than 50 wallets hold, is "in doubt": pages show it with a mark and keep
  * it out of headline figures. Keys live only in the server env.
  */
+import { bgEvery } from "@/lib/role";
 import { createPublicClient, http, type PublicClient } from "viem";
 import { getClient, readEthUsd, redact } from "@corbel/data/chain";
-import { keepSnap, loadSnap } from "./snapshot";
+import { followSnap, keepSnap, loadSnap } from "./snapshot";
+import { follows } from "./role";
 
-const EVERY = 3 * 60_000;
+const EVERY = bgEvery(3 * 60_000);
 /** the free price key allows about 10k calls a month: that source is asked every 15 minutes, its last answer reused between */
 const CG_EVERY = 15 * 60_000;
 const cg = { at: 0, v: null as number | null };
@@ -150,7 +152,7 @@ export function xcheckTokens(rows: { token: string; symbol: string | null; price
     }
   // keep the newest MAX_TOKENS
   while (st.queue.size > MAX_TOKENS * 2) st.queue.delete(st.queue.keys().next().value!);
-  if (!st.timer && on()) {
+  if (!st.timer && on() && !follows()) {
     st.timer = setInterval(() => void run(), EVERY);
     st.timer.unref?.();
     setTimeout(() => void run(), 15_000).unref?.();
@@ -158,10 +160,18 @@ export function xcheckTokens(rows: { token: string; symbol: string | null; price
 }
 
 /** Why a token is in doubt, or null when the checker found nothing (or has not looked yet). */
+function followX() {
+  if (!follows()) return;
+  const s = followSnap<XSnap>("xcheck");
+  if (s) st.snap = s;
+}
+
 export function doubt(token: string): string | null {
+  followX();
   return st.snap?.tokens.find((t) => t.token === token.toLowerCase())?.why ?? null;
 }
 
 export function xcheckSnap() {
+  followX();
   return st.snap;
 }

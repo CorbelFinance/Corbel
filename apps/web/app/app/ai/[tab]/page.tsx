@@ -1,15 +1,15 @@
-import Link from "next/link";
+import { BakeOff } from "@/components/compute/BakeOff";
 import { notFound } from "next/navigation";
-import { WhatCanGoWrong } from "@corbel/ui";
+import { PageHead } from "@/components/v2/PageHead";
 import { Chat } from "@/components/compute/Chat";
 import { Credits } from "@/components/compute/Credits";
 import { GpuRent } from "@/components/compute/GpuRent";
 import { GpuDesk } from "@/components/compute/GpuDesk";
-import { ModelConsensus } from "@/components/app/ModelConsensus";
 import { Gpus } from "@/components/compute/Gpus";
 import { Models } from "@/components/compute/Models";
 import { ModelsVerdict } from "@/components/compute/ModelsVerdict";
 import { Studio } from "@/components/compute/Studio";
+import { Providers } from "@/components/compute/Providers";
 
 /** Compute: AI models and GPUs at live market prices, paid from one balance. Its own look, apart from trading. */
 const TABS = [
@@ -17,13 +17,13 @@ const TABS = [
   { id: "chat", label: "Chat", line: "Talk to a model" },
   { id: "models", label: "Models", line: "Compare providers" },
   { id: "gpus", label: "GPUs", line: "Rent a machine" },
-  { id: "credits", label: "Credits", line: "Soon" },
+  { id: "credits", label: "Credits", line: "Lock, burn or top up" },
 ] as const;
 type Id = (typeof TABS)[number]["id"];
 const RISKS = [
   "Prices are list prices from public catalogues and change without notice.",
   "A model can be slow, down or wrong. Check what it tells you before you act on it.",
-  "Credits are spent only: a top-up never comes back as USDG. Send USDG only from your own wallet on Robinhood Chain.",
+  "Credits are spent only: what you top up or burn for them never comes back. Burned $CORBEL is gone for good.",
 ];
 
 export const dynamicParams = false;
@@ -47,31 +47,8 @@ export default async function ComputePage({ params }: { params: Promise<{ tab: s
   if (!t) notFound();
   return (
     <>
-      {t.id === "chat" ? null : (
-        <div className="flex flex-wrap items-center gap-4 xl:hidden">
-          <nav
-            aria-label="AI"
-            className="flex flex-wrap gap-1 rounded-2xl border border-[#3a2418] bg-[#120c0a] p-1"
-          >
-            {TABS.map((x) => (
-              <Link
-                key={x.id}
-                href={`/app/ai/${x.id}`}
-                aria-current={x.id === t.id ? "page" : undefined}
-                className={
-                  x.id === t.id
-                    ? "rounded-xl bg-[#2a1b13] px-3 py-1.5"
-                    : "rounded-xl px-3 py-1.5 hover:bg-[#1a110d]"
-                }
-              >
-                <span className="block text-[13px] text-text">{x.label}</span>
-                <span className="block text-[12px] text-muted">{x.line}</span>
-              </Link>
-            ))}
-          </nav>
-        </div>
-      )}
-      <h1 className="sr-only">{`AI · ${t.label}`}</h1>
+      <PageHead path={`/app/ai/${t.id}`} title={t.id === "studio" ? "Models by task" : undefined} risks={RISKS} />
+      {t.id !== "chat" && <Providers className="mt-3" />}
       {(t.id === "models" || t.id === "studio") && (
         <div className="mt-4 xl:mt-0">
           <ModelsVerdict />
@@ -84,13 +61,13 @@ export default async function ComputePage({ params }: { params: Promise<{ tab: s
           (
             {
               studio: <Studio />,
-              chat: (
-                <div className="space-y-4">
-                  <ModelConsensus />
-                  <Chat />
-                </div>
+              chat: <Chat />,
+              models: (
+                <>
+                  <Models />
+                  <BakeOff />
+                </>
               ),
-              models: <Models />,
               gpus: (
                 <div className="space-y-4">
                   <GpuDesk />
@@ -103,7 +80,6 @@ export default async function ComputePage({ params }: { params: Promise<{ tab: s
           )[t.id]
         }
       </div>
-      <WhatCanGoWrong items={RISKS} />
     </>
   );
 }

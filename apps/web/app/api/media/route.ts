@@ -3,13 +3,18 @@ import { createHash, randomBytes } from "node:crypto";
 import { session, sameOrigin } from "@/lib/auth";
 import { guardWait } from "@/lib/guard";
 import { mediaDb } from "@/lib/mediaStore";
-import { limit } from "@/lib/limits";
+import { limit, userLimit } from "@/lib/limits";
 import { MEDIA_MODELS, cleanOptions, mediaModel, type MediaKind } from "@/lib/mediaCatalog";
 import { mediaOn, mediaStatus, startMedia } from "@/lib/mediaUpstream";
 import { allMediaModels, markBroken } from "@/lib/mediaAll";
 import { takeUpload } from "@/lib/mediaUploads";
 import { isAdmin, tierOf } from "@/lib/tiers";
 import { costToday } from "@/lib/sybil";
+import { RP_MODELS, rpModel, rpStart, rpStatus, hostedOn, type RpModel } from "@/lib/hostedMedia";
+import { balance, charge } from "@/lib/credits";
+import { markupOf } from "@/lib/markup";
+import { store } from "@/lib/store";
+import { rpDb, settleRp, startMediaSweep } from "@/lib/mediaJobs";
 import { limitKey, noteCost, noteVisit, startLinker } from "@/lib/sybil";
 
 export const dynamic = "force-dynamic";
@@ -46,28 +51,65 @@ const spent = () => (db()?.prepare("SELECT tokens FROM spend WHERE day = ?").get
 /** The day's counts for this wallet: a top holder's come from the full tier, everyone else's from the panel's limits. */
 const limitsFor = (address: string | null): Record<MediaKind, number> => {
   const t = tierOf(address);
-  return t ? { image: t.image, video: t.video, audio: t.voice } : LIMIT;
+  const base = t ? { image: t.image, video: t.video, audio: t.voice } : { image: LIMIT.image, video: LIMIT.video, audio: LIMIT.audio };
+  // a limit the owner set for this one address wins
+  return { image: userLimit("imagePerWallet", address) ?? base.image, video: userLimit("videoPerWallet", address) ?? base.video, audio: userLimit("audioPerWallet", address) ?? base.audio };
 };
 const left = (w: string | null, address: string | null = null) => (w ? Object.fromEntries((["image", "video", "audio"] as MediaKind[]).map((k) => [k, Math.max(0, limitsFor(address)[k] - used(w, k))])) : null);
 /** Every model: the checked ones open to all, the full set marked for top holders. */
 const findModel = (id: string) => mediaModel(id) ?? allMediaModels().find((m) => m.id === id) ?? null;
 
-const publicModels = () => [
-  ...MEDIA_MODELS.map((m) => ({ id: m.id, kind: m.kind, label: m.label, maker: m.maker, line: m.line, seconds: m.seconds, options: m.options, top: false })),
-  ...allMediaModels().map((m) => ({ id: m.id, kind: m.kind, label: m.label, maker: m.maker, line: m.line, seconds: m.seconds, options: m.options, top: true, needs: m.needs, tool: m.tool })),
-];
+/**
+ * the GPU host models (2026-12-01): a cheap picture (at most a cent) is free within the wallet's daily count; everything else
+ * is paid from Credits at what the GPU host charged plus the wallet's markup, settled once when the file is ready.
+ */
+const FREE_MOST = 0.01;
+const defaults = (m: RpModel) => Object.fromEntries(m.options.map((o) => [o.id, o.default]));
+const rpFree = (m: RpModel, o: Record<string, string | number>, chars: number) => m.kind === "image" && m.most(o, chars) <= FREE_MOST;
+/** All holders' free pictures together, in USD a day (counted at the most a picture may cost); past it pictures are paid. */
+const freeMediaDay = () => Math.max(0, Number(process.env.FREE_MEDIA_DAY_USD ?? 3) || 0);
+const freeMediaSpent = () => ((rpDb()?.prepare("SELECT COALESCE(SUM(most), 0) AS s FROM rp WHERE free = 1 AND at >= ?").get(new Date(`${today()}T00:00:00Z`).getTime()) as { s: number } | undefined)?.s ?? 0);
+
+const publicModels = (address: string | null = null) => {
+  const mk = markupOf(address);
+  return [
+    ...(hostedOn()
+      ? RP_MODELS.map((m) => {
+          const o = defaults(m);
+          return { id: m.id, kind: m.kind, label: m.label, maker: m.maker, line: m.line, seconds: m.seconds, options: m.options, top: false, free: rpFree(m, o, 200) && !!tierOf(address), from: Math.round(m.most(o, 200) * (1 + mk) * 1e4) / 1e4, provider: "the GPU host" };
+        })
+      : []),
+    ...(mediaOn() ? MEDIA_MODELS.map((m) => ({ id: m.id, kind: m.kind, label: m.label, maker: m.maker, line: m.line, seconds: m.seconds, options: m.options, top: false })) : []),
+    ...allMediaModels().map((m) => ({ id: m.id, kind: m.kind, label: m.label, maker: m.maker, line: m.line, seconds: m.seconds, options: m.options, top: true, needs: m.needs, tool: m.tool })),
+  ];
+};
 
 export async function GET(req: Request) {
+  startMediaSweep();
   const g = await guardWait(req, "account");
   if ("blocked" in g) return g.blocked;
   try {
     const s = session(req);
     const id = new URL(req.url).searchParams.get("id");
-    if (!id) return Response.json({ open: mediaOn(), signedIn: !!s, top: hasFull(tierOf(s?.address)), limits: limitsFor(s?.address ?? null), left: left(s ? who(limitKey(s.address).key) : null, s?.address ?? null), models: publicModels() }, { headers: { "cache-control": "no-store" } });
+    if (!id) return Response.json({ open: mediaOn() || hostedOn(), signedIn: !!s, top: hasFull(tierOf(s?.address)), limits: limitsFor(s?.address ?? null), left: left(s ? who(limitKey(s.address).key) : null, s?.address ?? null), models: publicModels(s?.address ?? null) }, { headers: { "cache-control": "no-store" } });
     if (!s) return Response.json({ error: "Sign in with your wallet." }, { status: 401 });
     const job = db()?.prepare("SELECT chat, who, kind, at, file, type FROM jobs WHERE id = ?").get(id) as { chat: string; who: string; kind: string; at: number; file: string | null; type: string | null } | undefined;
     if (!job || job.who !== who(s.address)) return Response.json({ error: "No such job." }, { status: 404 });
     if (job.file) return Response.json({ state: "done", url: `/api/media/file?id=${id}`, type: job.type }, { headers: { "cache-control": "no-store" } });
+    if (job.chat.startsWith("rp|")) {
+      // a the GPU host job: when the file is ready, the wallet pays what the GPU host charged plus its markup, once
+      const st = await rpStatus(job.chat.slice(3)).catch(() => ({ state: "working" as const }));
+      if (st.state === "done") {
+        settleRp(id, st);
+        return Response.json({ state: "done", url: `/api/media/file?id=${id}`, type: st.type }, { headers: { "cache-control": "no-store" } });
+      }
+      if (st.state === "failed") {
+        rpDb()?.prepare("UPDATE rp SET charged = 0 WHERE id = ? AND charged IS NULL").run(id);
+        return Response.json({ state: "failed", error: `${st.why} Nothing was charged.` });
+      }
+      if (Date.now() - job.at > 60 * 60_000) return Response.json({ state: "failed", error: "This took too long. Nothing was charged. Try again." });
+      return Response.json({ state: "working", since: job.at }, { headers: { "cache-control": "no-store" } });
+    }
     if (Date.now() - job.at > 15 * 60_000) return Response.json({ state: "failed", error: "This took too long. Try again." });
     const st = await mediaStatus(job.chat).catch(() => ({ state: "working" as const }));
     if (st.state === "done") {
@@ -82,14 +124,48 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  startMediaSweep();
   const g = await guardWait(req, "account");
   if ("blocked" in g) return g.blocked;
   try {
     if (!sameOrigin(req)) return Response.json({ error: "Wrong origin." }, { status: 403 });
     const s = session(req);
     if (!s) return Response.json({ error: "Sign in with your wallet to make pictures, video and sound." }, { status: 401 });
-    if (!mediaOn()) return Response.json({ error: "Pictures, video and sound are not open right now." }, { status: 503 });
     const j = (await req.json().catch(() => null)) as { model?: unknown; prompt?: unknown; options?: Record<string, unknown>; file?: unknown } | null;
+    const rp = typeof j?.model === "string" ? rpModel(j.model) : null;
+    if (rp) {
+      if (!hostedOn()) return Response.json({ error: "Pictures, video and sound are not open right now." }, { status: 503 });
+      const prompt = typeof j?.prompt === "string" ? j.prompt.trim().slice(0, rp.maxPrompt ?? MAX_PROMPT) : "";
+      if (!prompt) return Response.json({ error: "Describe what to make." }, { status: 400 });
+      const opts = cleanOptions(rp, j?.options);
+      noteVisit(req, s.address);
+      startLinker();
+      const lk = limitKey(s.address);
+      if (lk.state === "suspect") return Response.json({ error: "Pictures, video and sound are paused for this wallet while it is reviewed. Text chat still works." }, { status: 403 });
+      const w = who(lk.key);
+      const lim = limitsFor(s.address);
+      const most = rp.most(opts, prompt.length);
+      // a free picture counts against today's pictures; once they are used up it is paid like any other run
+      // free pictures are for $CORBEL holders only
+      const free = !!tierOf(s.address) && rpFree(rp, opts, prompt.length) && used(w, rp.kind) < lim[rp.kind] && freeMediaSpent() + most <= freeMediaDay();
+      if (!free) {
+        const need = most * (1 + markupOf(s.address));
+        if (need > balance(s.address).spendable) return Response.json({ error: `This could cost up to $${need.toFixed(need < 0.1 ? 4 : 2)} in Credits, more than your balance. Top up Credits, or pick a cheaper option.` }, { status: 402 });
+      }
+      const ref = await rpStart(rp, prompt, opts).catch((e: unknown) => {
+        console.error("[api/media] hosted refused", rp.slug, e instanceof Error ? e.message.slice(0, 160) : "error");
+        return null;
+      });
+      if (!ref) return Response.json({ error: "The model did not take this request. Nothing was charged. Try again, or pick another one." }, { status: 502 });
+      const id = randomBytes(12).toString("base64url");
+      const d = db();
+      d?.prepare("INSERT INTO jobs (id, chat, who, kind, at) VALUES (?, ?, ?, ?, ?)").run(id, `rp|${ref}`, who(s.address), rp.kind, Date.now());
+      if (free) d?.prepare("INSERT INTO uses (day, who, kind, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, who, kind) DO UPDATE SET n = n + 1").run(today(), w, rp.kind);
+      d?.prepare("INSERT INTO models (day, model, kind, n, tokens) VALUES (?, ?, ?, 1, 0) ON CONFLICT(day, model) DO UPDATE SET n = n + 1").run(today(), rp.id, rp.kind);
+      rpDb()?.prepare("INSERT INTO rp (id, wallet, model, free, most, charged, at) VALUES (?, ?, ?, ?, ?, NULL, ?)").run(id, s.address.toLowerCase(), rp.id, free ? 1 : 0, most, Date.now());
+      return Response.json({ id, seconds: rp.seconds, left: left(w, s.address), paid: !free }, { headers: { "cache-control": "no-store" } });
+    }
+    if (!mediaOn()) return Response.json({ error: "Pictures, video and sound are not open right now." }, { status: 503 });
     const m = typeof j?.model === "string" ? findModel(j.model) : null;
     if (!m) return Response.json({ error: "Pick a model." }, { status: 400 });
     const tier = tierOf(s.address);

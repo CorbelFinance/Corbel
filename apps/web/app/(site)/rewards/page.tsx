@@ -11,7 +11,7 @@ export default function RewardsPage() {
       <header className="max-w-3xl">
         <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-leaf">Reward season</p>
         <h1 className="mt-4 font-display text-5xl leading-[0.95] tracking-tight sm:text-7xl">Use Corbel, get paid in $CORBEL.</h1>
-        <p className="mt-5 text-[16px] text-muted">Every tool you use while signed in earns points. Holders earn more, everyone can win: the top three take prizes, and two more people are drawn from everyone else who used Corbel this week.</p>
+        <p className="mt-5 text-[16px] text-muted">Every tool you use while signed in earns points, the same for everyone, and everyone can win: the top three take prizes, and two more people are drawn from everyone else who used Corbel this week.</p>
       </header>
       <div className="mt-14">
         <RewardsBoard />

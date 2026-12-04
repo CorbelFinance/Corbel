@@ -1,3 +1,4 @@
+import { bgEvery } from "@/lib/role";
 import { keepCandles } from "@/lib/candleStore";
 import { wantHistory } from "@/lib/candleBackfill";
 import { getClient, parseAddress, readMarket, redact, asBackground, asVisitor, gateState } from "@corbel/data/chain";
@@ -5,8 +6,11 @@ import { launchCreator, launcherHistory, poolLauncher } from "@corbel/indexer";
 import { ensureV4, v4PoolsFor } from "@/lib/v4extra";
 import { guardWait } from "@/lib/guard";
 import { byToken, dsLinks, dsTokens } from "@/lib/pairs";
-import { keepSnap, loadSnap } from "@/lib/snapshot";
+import { followSnap, keepSnap, loadSnap } from "@/lib/snapshot";
+import { follows } from "@/lib/role";
 import { award } from "@/lib/points";
+import { netOf } from "@/lib/net";
+import { elyMarketBody } from "@/lib/elyAdapt";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -24,8 +28,17 @@ const G = globalThis as unknown as { __corbelMarketCache?: Map<string, { at: num
 // the last answers are kept on disk too, so a restart serves them at once instead of reading every token cold
 type MarketSnap = { at: number; rows: [string, { at: number; body: unknown }][] };
 const cache = (G.__corbelMarketCache ??= new Map<string, { at: number; body: unknown }>((loadSnap<MarketSnap>("market")?.rows ?? []).filter(([, v]) => Date.now() - v.at < STALE)));
+void import("@/lib/memWatch").then(({ memSizer, memRelief }) => {
+  memSizer("market", () => cache.size);
+  memSizer("marketTrades", () => [...cache.values()].reduce((s, v) => s + ((v.body as { trades?: unknown[] }).trades?.length ?? 0), 0));
+  // keep the 60 answers written last; older ones are read again when asked
+  memRelief("market", () => {
+    for (const k of [...cache.keys()].slice(0, Math.max(0, cache.size - 60))) cache.delete(k);
+  });
+});
 let savedAt = 0;
 function saveCache() {
+  if (follows()) return;
   if (Date.now() - savedAt < 60_000) return;
   savedAt = Date.now();
   const rows = [...cache.entries()].filter(([, v]) => Date.now() - v.at < STALE && !(v.body as { none?: boolean }).none);
@@ -129,8 +142,12 @@ async function warmCycle() {
 const WETH = "0x0bd7d308f8e1639fab988df18a8011f41eacad73";
 
 async function handle(req: Request) {
-  if (!warm.timer) {
-    warm.timer = setInterval(() => void asBackground(warmCycle), 60_000);
+  if (follows()) {
+    const s = followSnap<MarketSnap>("market");
+    for (const [k, v] of s?.rows ?? []) if ((cache.get(k)?.at ?? 0) < v.at) cache.set(k, v);
+  }
+  if (!warm.timer && !follows()) {
+    warm.timer = setInterval(() => void asBackground(warmCycle), bgEvery(60_000));
     warm.timer.unref?.();
     void asBackground(warmCycle);
   }
@@ -160,22 +177,32 @@ export async function GET(req: Request) {
   // a cached answer, or a read of the same token already running, costs nothing: serve it without a slot, so
   // many people opening one token never fill the route for everyone else
   const address = parseAddress((new URL(req.url).searchParams.get("token") ?? "").trim());
+  if (address && netOf(req) === "elysium") {
+    try {
+      return Response.json(await elyMarketBody(address));
+    } catch (e) {
+      console.error("[api/market] elysium", redact(e));
+      return Response.json({ error: "Elysium did not answer. Try again in a minute." }, { status: 502 });
+    }
+  }
+  // a page reading on its own (a watcher, a feed) passes auto=1: served the same, never earns points
+  const auto = new URL(req.url).searchParams.get("auto") === "1";
   if (address) {
     const w = Math.min(36, Math.max(1, Number(new URL(req.url).searchParams.get("w") ?? 36) || 36));
     const key = `${address.toLowerCase()}:${w}`;
     const c = cache.get(key);
     // a cached answer is still a use of the tool: it earns the same points
-    if (c && !(c.body as { none?: boolean }).none && Date.now() - c.at < TTL) return (award(req, "market"), Response.json(c.body));
+    if (c && !(c.body as { none?: boolean }).none && Date.now() - c.at < TTL) return ((auto || award(req, "market")), Response.json(c.body));
     if (c && !(c.body as { none?: boolean }).none && Date.now() - c.at < STALE && getClient(process.env.RPC_URL)) {
       if (!inflight.has(key)) void asBackground(() => compute(address, w)).catch((e) => console.error("[api/market]", redact(e)));
-      award(req, "market");
+      (auto || award(req, "market"));
       return Response.json(c.body);
     }
     const running = inflight.get(key);
     if (running) {
       try {
         const body = await running;
-        award(req, "market");
+        (auto || award(req, "market"));
         return Response.json(body);
       } catch {
         // fall through to a fresh read
@@ -187,7 +214,7 @@ export async function GET(req: Request) {
   if ("blocked" in g) return g.blocked;
   try {
     const res = await handle(req);
-    if (res.ok) award(req, "market");
+    if (res.ok) (auto || award(req, "market"));
     return res;
   } finally {
     g.release();

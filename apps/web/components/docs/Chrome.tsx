@@ -147,7 +147,7 @@ export function Toc({ slug }: { slug: string }) {
     const hs = [...document.querySelectorAll<HTMLElement>("[data-doc-h2]")];
     // read the page's headings after layout, then update (not synchronously inside the effect body)
     void Promise.resolve().then(() => {
-      setItems(hs.map((h) => ({ id: h.id, title: h.querySelector("span:nth-child(2)")?.textContent ?? h.id })));
+      setItems(hs.map((h) => ({ id: h.id, title: h.dataset.title ?? h.querySelector("span:nth-child(2)")?.textContent ?? h.textContent ?? h.id })));
       setActive(hs[0]?.id ?? "");
     });
     const onScroll = () => {

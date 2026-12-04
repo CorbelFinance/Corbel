@@ -26,7 +26,7 @@ export function AgentHub() {
   const [t, setT] = useState<Totals>(null);
   const [p, setP] = useState<Policy | null>(null);
   useEffect(() => {
-    fetch("/api/mandate?log")
+    fetch("/api/mandate?log&auto=1")
       .then((r) => r.json())
       .then((j: { totals?: Totals }) => setT(j.totals ?? null))
       .catch(() => undefined);

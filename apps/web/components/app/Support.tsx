@@ -6,6 +6,7 @@
  * visitor is sent with it except what they type and the page they are on.
  */
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { AI_ACCESS, BRAND, TOKEN, FULL_TIER } from "@corbel/config";
 import { cx } from "@corbel/ui";
@@ -22,12 +23,14 @@ const ANSWERS: { q: string; a: string; href?: string; link?: string }[] = [
   { q: "Where is the code?", a: "It is public on GitHub.", href: BRAND.social.github ?? undefined, link: "Open GitHub" },
 ];
 
-export function Support() {
+/** Support answers in person on Telegram: one tap opens a chat with us, no handle to leave. */
+const DM = "https://t.me/Corbeldev";
+
+export function Support({ bar }: { bar?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"answers" | "write">("answers");
   const [pick, setPick] = useState<number | null>(null);
   const [text, setText] = useState("");
-  const [contact, setContact] = useState("");
   const [state, setState] = useState<"idle" | "busy" | "sent">("idle");
   const [err, setErr] = useState<string | null>(null);
 
@@ -35,7 +38,7 @@ export function Support() {
     setErr(null);
     setState("busy");
     try {
-      const r = await fetch("/api/support", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, contact, page: location.pathname + location.search }) });
+      const r = await fetch("/api/support", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, contact: "", page: location.pathname + location.search }) });
       const j = (await r.json()) as { error?: string };
       if (!r.ok) {
         setErr(j.error ?? "It did not go through.");
@@ -45,15 +48,12 @@ export function Support() {
       setState("sent");
       setText("");
     } catch {
-      setErr("No answer. Try again, or write to us in Telegram.");
+      setErr("No answer. Try again, or message @Corbeldev on Telegram.");
       setState("idle");
     }
   }
 
-  const tg = BRAND.social.telegram ? `${BRAND.social.telegram}?direct` : null;
-  return (
-    <div className="fixed bottom-20 right-4 z-40 xl:bottom-12 flex flex-col items-end gap-2">
-      {open && (
+  const panel = (
         <section role="dialog" aria-label="Support" className="w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-line bg-[#0e0e0e] shadow-[0_24px_60px_-12px_rgba(0,0,0,0.9)]">
           <header className="flex items-center gap-2 border-b border-line px-4 py-3">
             <span aria-hidden className="led" data-tone="on" />
@@ -106,10 +106,10 @@ export function Support() {
           ) : state === "sent" ? (
             <div className="p-5 text-[13.5px]">
               <p className="font-semibold text-text">Got it. We read every message.</p>
-              <p className="mt-2 text-muted">If you left a contact, we answer there. For something urgent, Telegram is faster.</p>
+              <p className="mt-2 text-muted">To get an answer back, message @Corbeldev on Telegram: we reply there.</p>
               <div className="mt-4 flex gap-2">
+                <a href={DM} target="_blank" rel="noreferrer" className="ibtn grid h-9 place-items-center px-4">Message @Corbeldev ↗</a>
                 <button type="button" onClick={() => setState("idle")} className="ibtn-ghost h-9 px-4">Write another</button>
-                {tg && <a href={tg} target="_blank" rel="noreferrer" className="ibtn-ghost grid h-9 place-items-center px-4">Telegram ↗</a>}
               </div>
             </div>
           ) : (
@@ -122,20 +122,35 @@ export function Support() {
             >
               <label htmlFor="sp-text" className="sr-only">Your message</label>
               <textarea id="sp-text" value={text} onChange={(e) => setText(e.target.value)} rows={5} maxLength={1200} placeholder="What went wrong, or what do you need? The page you are on is sent with it." className="w-full resize-none rounded-lg border border-line bg-[#090909] p-3 text-[13.5px] text-text placeholder:text-muted focus:border-ui/60 focus:outline-none" />
-              <label htmlFor="sp-contact" className="sr-only">How to reach you (optional)</label>
-              <input id="sp-contact" value={contact} onChange={(e) => setContact(e.target.value)} maxLength={80} placeholder="Telegram @handle or e-mail (optional)" autoComplete="off" spellCheck={false} className="h-10 w-full rounded-lg border border-line bg-[#090909] px-3 text-[13.5px] text-text placeholder:text-muted focus:border-ui/60 focus:outline-none" />
               {err && <p className="text-[13px] text-flesh">{err}</p>}
               <div className="flex items-center gap-3">
                 <button type="submit" disabled={state === "busy" || text.trim().length < 5} className="ibtn h-10 px-5 disabled:opacity-50">
                   {state === "busy" ? "Sending…" : "Send"}
                 </button>
-                {tg && <a href={tg} target="_blank" rel="noreferrer" className="text-[13px] text-muted underline underline-offset-4 hover:text-text">or Telegram ↗</a>}
+                <a href={DM} target="_blank" rel="noreferrer" className="text-[13px] text-muted underline underline-offset-4 hover:text-text">or message @Corbeldev on Telegram ↗</a>
               </div>
-              <p className="text-[12px] text-muted">We keep only what you type and the page. Never paste a key or a seed phrase.</p>
+              <p className="text-[12px] text-muted">A message here reaches us but we cannot reply to it; for an answer, write to @Corbeldev on Telegram. Never paste a key or a seed phrase.</p>
             </form>
           )}
         </section>
-      )}
+  );
+  // in the status bar: a small button, the panel opens over the page
+  if (bar)
+    return (
+      <>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-7 items-center gap-2 rounded-lg border border-[#2f2f2f] bg-[#1a1a1a] px-3.5 text-[13.5px] font-semibold text-text transition-colors hover:border-[#3a3a3a]">
+          {/* the same white chat mark as the floating button: one Support, one look */}
+          <svg viewBox="0 0 24 24" aria-hidden className="h-[15px] w-[15px]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 5h16v11H9l-5 4V5Z" />
+          </svg>
+          Support
+        </button>
+        {open && typeof document !== "undefined" && createPortal(<div className="fixed bottom-14 right-4 z-[80]">{panel}</div>, document.body)}
+      </>
+    );
+  return (
+    <div className="fixed bottom-20 right-4 z-40 xl:bottom-12 flex flex-col items-end gap-2">
+      {open && panel}
       {/* phones: an icon only, so the pill does not sit over the ticket's buttons */}
       <button type="button" aria-expanded={open} aria-label="Support" onClick={() => setOpen(!open)} className="flex h-11 w-11 items-center justify-center gap-2 rounded-full border border-line bg-[#101010] text-[13.5px] sm:w-auto sm:px-4 font-semibold text-text shadow-[0_10px_30px_-8px_rgba(0,0,0,0.9)] hover:border-ui/60">
         <svg viewBox="0 0 24 24" aria-hidden className="h-[17px] w-[17px]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">

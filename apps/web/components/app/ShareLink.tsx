@@ -9,10 +9,11 @@
  * the wallet, pick the expiry, make the link), and on the right the viewer's page itself, previewed from the real
  * holdings of the picked wallet. Under it, what the viewer sees and what they never see.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import { cx } from "@corbel/ui";
 import { Bay, SubTabs } from "./Bay";
-import { WalletPick } from "./WalletPick";
+import { InDesk, WalletPick } from "./WalletPick";
+import { AddrMark } from "./wallet/AddrMark";
 import { TryWallets } from "./WalletIdle";
 import { TokenAvatar } from "./TokenAvatar";
 import { linesOf, usd, usePortfolio } from "./walletData";
@@ -94,6 +95,7 @@ function Viewer({ addr, hours }: { addr: string | null; hours: number }) {
 }
 
 export function ShareLink() {
+  const desk = useContext(InDesk);
   const [addr, setAddr] = useState<string | null>(null);
   const [h, setH] = useState<(typeof HOURS)[number]["id"]>("24");
   const [link, setLink] = useState<{ url: string; exp: number } | null>(null);
@@ -118,7 +120,7 @@ export function ShareLink() {
   };
 
   return (
-    <Bay tone="ink" kicker="Show what you hold, not who you are" title="Share link" busy={busy} foot={<span>The link is signed: nobody can change the address inside it or stretch the expiry. Anyone with the link can view until it expires.</span>}>
+    <Bay tone="ink" kicker="Show what you hold, not who you are" title="Share link" busy={busy} className={desk ? "wd-bare" : undefined} foot={<span>The link is signed: nobody can change the address inside it or stretch the expiry. Anyone with the link can view until it expires.</span>}>
       {/* what it is for */}
       <div className="grid gap-px border-y border-(--bay-edge) bg-(--bay-edge) sm:grid-cols-3">
         {USES.map(([k, v]) => (
@@ -133,9 +135,21 @@ export function ShareLink() {
         {/* the three steps */}
         <div className="space-y-6 px-5 py-6">
           <Step n={1} title="Pick the wallet" done={!!addr}>
-            <div className="-mx-5">
+            <div className={desk ? undefined : "-mx-5"}>
               <WalletPick onPick={pick} busy={busy} cta="Use this wallet" />
             </div>
+            {desk &&
+              (addr ? (
+                <div className="wd-card">
+                  <AddrMark address={addr} size={30} className="rounded-[8px]" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-mono text-[13px] text-(--stx-text)">{`${addr.slice(0, 6)}…${addr.slice(-4)}`}</span>
+                    <span className="block text-[12px] text-(--stx-muted)">The wallet the bar above reads. The link itself never shows this address.</span>
+                  </span>
+                </div>
+              ) : (
+                <p className="text-[12.5px] text-(--stx-muted)">Pick a wallet in the bar above.</p>
+              ))}
             {!addr && (
               <div className="-mx-5">
                 <TryWallets onPick={pick} />

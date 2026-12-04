@@ -17,6 +17,7 @@
     "@corbel/data": "workspace:*",
     "@corbel/indexer": "workspace:*",
     "@corbel/ui": "workspace:*",
+    "lightweight-charts": "5.3.0",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",

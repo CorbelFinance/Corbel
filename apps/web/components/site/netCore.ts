@@ -393,6 +393,17 @@ export type NetEnv = {
   go?: (href: string) => void;
   cursor?: (c: string) => void;
 };
+/** Overview: what a node of each kind stands for, and the tool a click opens. */
+const OV_INFO: Partial<Record<Kind, { title: string; lines: string[]; href: string }>> = {
+  wallet: { title: "Wallet", lines: ["What it holds, what it approved,", "and how a bad day hits it."], href: "/app/wallet/report" },
+  pool: { title: "Pool", lines: ["Every new pool on the chain,", "with its flags, newest first."], href: "/app/trust/radar" },
+  agent: { title: "Agent", lines: ["Trades only inside rules", "a contract enforces."], href: "/app/agents/overview" },
+  model: { title: "AI model", lines: ["Models priced side by side,", "paid from one balance."], href: "/app/ai/chat" },
+  vault: { title: "Vault", lines: ["What pools paid over 30 days,", "after the price move."], href: "/app/account/pools" },
+  router: { title: "Route", lines: ["Every route simulated", "at the latest block."], href: "/app/trade/quote" },
+  bad: { title: "Flagged", lines: ["Seven checks before you buy:", "can it be sold, tax, owner, creator."], href: "/app/trust/check" },
+};
+
 export type NetCtl = {
   resize: (w: number, h: number) => void;
   seen: (on: boolean) => void;
@@ -511,9 +522,15 @@ export function runNet(env: NetEnv): NetCtl {
   };
   const onLeave = () => (ptr.in = false);
   let hover: number | null = null;
+  // overview: every node answers the pointer and opens its tool
+  let ovHover: number | null = null;
   const onClick = () => {
     if (story === "lens" && hover != null && live[hover])
       env.go?.(`/app/trade/terminal?token=${live[hover]!.token}`);
+    if (story === "overview" && ovHover != null) {
+      const info = OV_INFO[nodes[ovHover]!.kind];
+      if (info) env.go?.(info.href);
+    }
   };
 
   // the loader: data streams that converge on the token from every edge
@@ -584,7 +601,7 @@ export function runNet(env: NetEnv): NetCtl {
   const readSpark = (token: string) => {
     if (spark.has(token)) return;
     spark.set(token, null);
-    fetch(`/api/market?token=${token}`)
+    fetch(`/api/market?token=${token}&auto=1`)
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { trades?: { t: number; price: number; side: string; token: number }[] } | null) => {
         const tr = (j?.trades ?? []).filter((x) => x.price > 0).sort((a, b) => a.t - b.t);
@@ -929,6 +946,71 @@ export function runNet(env: NetEnv): NetCtl {
       ctx.fillText(label, p.sx + r + 11, p.sy + 4);
       ctx.globalAlpha = 1;
     });
+    // overview: pulses ring out from the pads in turn; the node under the pointer gets a reticle and a card
+    if (story === "overview") {
+      const beat = Math.floor(t / 1.3);
+      for (let b = 0; b < 3; b++) {
+        const i = (beat * 7 + b * 3) % nodes.length;
+        const n = nodes[i]!;
+        const age = t - (beat - b) * 1.3;
+        if (age < 0 || age > 3.9) continue;
+        const g = P(n.x, hAt(n.x, n.z), n.z);
+        const k = age / 3.9;
+        ctx.strokeStyle = rgba(n.kind === "bad" ? RED : n.tone ?? ACC, 0.55 * (1 - k));
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(g.sx, g.sy, 8 + k * 70, (8 + k * 70) * 0.32, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      let best = -1,
+        bd = 1e9;
+      if (ptr.in)
+        nodes.forEach((n, i) => {
+          const q = P(n.x, nodeY[i]!, n.z);
+          const d = Math.hypot(q.sx - ptr.x, q.sy - ptr.y);
+          if (d < bd) {
+            bd = d;
+            best = i;
+          }
+        });
+      ovHover = best >= 0 && bd < 48 && OV_INFO[nodes[best]!.kind] ? best : null;
+      env.cursor?.(ovHover != null ? "pointer" : "");
+      if (ovHover != null) {
+        const n = nodes[ovHover]!,
+          q = P(n.x, nodeY[ovHover]!, n.z),
+          info = OV_INFO[n.kind]!;
+        const col = n.kind === "bad" ? RED : n.tone ?? (n.kind === "model" ? AI : n.kind === "agent" ? LAV : ACC);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = rgba(col, 0.95);
+        const r = 16 + Math.sin(t * 5) * 2;
+        for (let a = 0; a < 4; a++) {
+          const a0 = a * (Math.PI / 2) + t * 1.4;
+          ctx.beginPath();
+          ctx.arc(q.sx, q.sy, r, a0, a0 + 0.95);
+          ctx.stroke();
+        }
+        setFont(`600 12.5px ${font}`);
+        const w = Math.max(ctx.measureText(info.title).width, ...info.lines.map((l) => (setFont(`400 11.5px ${font}`), ctx.measureText(l).width))) + 26;
+        const h = 30 + info.lines.length * 16 + 18;
+        const x = Math.min(W - w - 10, q.sx + 24),
+          y = Math.max(10, q.sy - h - 14);
+        ctx.fillStyle = "rgba(6,10,8,0.93)";
+        ctx.strokeStyle = rgba(col, 0.55);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 10);
+        ctx.fill();
+        ctx.stroke();
+        setFont(`600 12.5px ${font}`);
+        ctx.fillStyle = rgba(col, 1);
+        ctx.fillText(info.title, x + 13, y + 20);
+        setFont(`400 11.5px ${font}`);
+        ctx.fillStyle = "rgba(214,224,219,0.92)";
+        info.lines.forEach((l, k) => ctx.fillText(l, x + 13, y + 38 + k * 16));
+        ctx.fillStyle = rgba(MINT, 0.9);
+        ctx.fillText("click to open →", x + 13, y + h - 10);
+      }
+    }
     // stocks: the gap between the two ranges, marked
     if (story === "stocks") {
       const a = P(-0.18, 0.55, 0.45),

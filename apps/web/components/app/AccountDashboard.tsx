@@ -18,6 +18,7 @@ import { TokenAvatar } from "./TokenAvatar";
 import { LinkPanel, SignInRow, useLinked } from "./wallet";
 import { useSession } from "./session";
 import { linesOf, usd, usePortfolio, type Line } from "./walletData";
+import { useNet } from "./useNet";
 
 type Quick = { address: string; block: string; isContract: boolean; txCount: number; balances: { symbol: string; raw: string; value: string }[]; launches: { launches: number; dead: number; checked: number } | null; error?: string };
 type Pos = { token: string; symbol: string; base: string; pair: string; share: number; value: number; feesDay: number; apr: number | null };
@@ -54,6 +55,7 @@ function Mark({ address }: { address: string }) {
 }
 
 export function AccountDashboard() {
+  const netName = useNet() === "elysium" ? "Elysium" : "Robinhood Chain";
   const { linked, link } = useLinked();
   const auth = useSession();
   const [addr, setAddr] = useState<string | null>(null);
@@ -96,38 +98,54 @@ export function AccountDashboard() {
 
   if (!addr)
     return (
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-        <section className="relative overflow-hidden rounded-2xl border border-line bg-[#0f0f0f] p-6 sm:p-8">
-          <p className="font-medium text-[12px] uppercase tracking-[0.1em] text-leaf">Your cabinet</p>
-          <h2 className="mt-2 font-display text-[clamp(1.6rem,1rem+1.6vw,2.4rem)] leading-tight text-text">Everything one address holds, on one screen.</h2>
-          <p className="mt-2 max-w-lg text-[14px] text-muted">Link your wallet or paste any address. Tokens, stock tokens, pool shares and their fees are read from the chain at the latest block.</p>
-          <form onSubmit={(e) => (e.preventDefault(), open(q))} className="mt-6 flex gap-2">
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="0x… any address on Robinhood Chain" spellCheck={false} aria-label="Address to open" className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-[#090909] px-4 font-mono text-[13px] text-text outline-none focus:border-ui/60" />
-            <button type="submit" className="h-11 rounded-xl bg-ui px-5 text-[13.5px] font-semibold text-[#0b0b0b]">
-              Open
-            </button>
-          </form>
-          {bad && <p className="mt-2 text-[12.5px] text-flesh">{bad}</p>}
-          <ul className="mt-6 grid gap-2 sm:grid-cols-3">
-            {[
-              ["Totals", "Net worth, tokens, pool shares, fees"],
-              ["Holdings", "Every token, valued at its pool"],
-              ["Next steps", "Check, stress test, share"],
-            ].map(([k, v]) => (
-              <li key={k} className="rounded-xl bg-[#0d0d0d] px-3 py-2.5">
-                <p className="text-[13px] text-text">{k}</p>
-                <p className="text-[12px] text-muted">{v}</p>
+      // one panel: connect on the left, any address on the right, what opens under it, one trust line along the bottom
+      <section className="mx-auto max-w-[46rem] overflow-hidden rounded-2xl border border-line bg-[#0e0f11]">
+        <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-6 py-5">
+          <div>
+            <h1 className="text-[clamp(1.4rem,1rem+1vw,1.9rem)] font-semibold tracking-[-0.02em] text-text">Your account</h1>
+            <p className="mt-1 max-w-2xl text-[13.5px] text-muted">Everything one address holds on {netName}, on one screen: tokens, stock tokens, pool shares and the fees they earned, read at the latest block.</p>
+          </div>
+          <ol className="flex items-center gap-2 font-mono text-[11.5px] text-muted" aria-label="How it works">
+            {["Connect or paste", "Read from the chain", "See it all"].map((s, i) => (
+              <li key={s} className="flex items-center gap-2">
+                {i > 0 && <span aria-hidden className="h-px w-5 bg-line" />}
+                <span className="grid h-5 w-5 place-items-center rounded-full border border-line text-[10.5px] text-text">{i + 1}</span>
+                <span className="max-sm:hidden">{s}</span>
               </li>
             ))}
-          </ul>
-        </section>
-        <section className="overflow-hidden rounded-2xl border border-line bg-[#0f0f0f]">
-          <header className="border-b border-line px-5 py-3 text-[14px] font-semibold text-text">Link a wallet</header>
-          <div className="p-2">
-            <LinkPanel />
+          </ol>
+        </header>
+
+        <div className="grid">
+          <div className="min-w-0 border-b border-line">
+            <p className="px-6 pt-5 text-[13px] font-semibold text-text">Connect a wallet</p>
+            <p className="px-6 text-[12px] text-muted">Your own address, kept for next time.</p>
+            <div className="px-2 pb-1">
+              <LinkPanel watchRow={false} />
+            </div>
           </div>
-        </section>
-      </div>
+
+          <div className="min-w-0">
+            <div className="px-6 py-5">
+              <p className="text-[13px] font-semibold text-text">Or read any address</p>
+              <p className="text-[12px] text-muted">No connection needed. Paste a wallet or a contract.</p>
+              <form onSubmit={(e) => (e.preventDefault(), open(q))} className="mt-4 flex gap-2">
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`0x… any address on ${netName}`} spellCheck={false} aria-label="Address to open" className="h-11 min-w-0 flex-1 rounded-xl border border-line bg-[#08090a] px-4 font-mono text-[13px] text-text outline-none focus:border-ui/60" />
+                <button type="submit" className="h-11 rounded-xl bg-ui px-5 text-[13.5px] font-semibold text-[#0b0b0b] hover:brightness-110">
+                  Open
+                </button>
+              </form>
+              {bad && <p className="mt-2 text-[12.5px] text-flesh">{bad}</p>}
+            </div>
+
+
+          </div>
+        </div>
+
+        <footer className="flex flex-wrap items-center gap-x-6 gap-y-1 border-t border-line bg-white/[0.015] px-6 py-3 text-[12px] text-muted">
+          <span>Read only: this page never asks for a transaction.</span>
+        </footer>
+      </section>
     );
 
   const { lines, total: held } = p ? linesOf(p) : { lines: [] as Line[], total: 0 };

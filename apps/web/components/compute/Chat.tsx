@@ -1,5 +1,5 @@
 "use client";
-import { AI_ACCESS, FULL_MODELS, FULL_TIER } from "@corbel/config";
+import { AI_ACCESS, FULL_TIER } from "@corbel/config";
 
 import Link from "next/link";
 
@@ -18,7 +18,7 @@ import { LinkPanel, useLinked } from "../app/wallet";
 import { AsciiOrb, type OrbHandle } from "./AsciiOrb";
 import { Monogram, ctxK, makerName, money } from "./data";
 
-type ChatModel = { id: string; name: string; maker: string; ctx: number; kind: string; pin: number; pout: number; top?: boolean };
+type ChatModel = { id: string; name: string; maker: string; ctx: number; kind: string; pin: number; pout: number; top?: boolean; free?: boolean; listIn?: number; listOut?: number };
 type Msg = { role: "user" | "assistant"; content: string; err?: boolean; media?: { id: string; kind: "image" | "video" | "audio"; model: string; prompt: string; seconds: number; at: number; url?: string; type?: string } };
 type Conv = { id: string; model: string; title: string; at: number; msgs: Msg[]; mode?: Mode };
 const KEY = "corbel.chats";
@@ -99,7 +99,33 @@ function Code({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-function ModelPick({ list, value, onChange, canTop }: { list: ChatModel[]; value: string; onChange: (id: string) => void; canTop: boolean }) {
+/** What this wallet pays on top of the list price, and what a holder would. */
+type Plan = { markup?: number; tier?: string | null; baseMarkup?: number; bestMarkup?: number; freeCount?: number };
+const pct = (v: number) => `+${Math.round(v * 100)}%`;
+
+/** One line over the model list: a holder sees their tier and the smaller markup they pay, everyone else what a tier gives. */
+function PlanLine({ plan }: { plan: Plan }) {
+  if (plan.markup == null || plan.baseMarkup == null) return null;
+  const free = plan.freeCount ?? 0;
+  if (plan.tier)
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#2e1f17] bg-[#6fe7a8]/[0.06] px-4 py-2 text-[12px]">
+        <span className="rounded-full border border-[#6fe7a8]/40 px-2 py-px font-mono text-[11px] uppercase tracking-[0.08em] text-leaf">{plan.tier}</span>
+        <span className="text-text">You pay list <span className="font-mono text-leaf">{pct(plan.markup)}</span></span>
+        <span className="text-muted">without a tier <span className="font-mono line-through">{pct(plan.baseMarkup)}</span></span>
+        {free > 0 && <span className="ml-auto font-mono text-leaf">{free} free</span>}
+      </div>
+    );
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[#2e1f17] px-4 py-2 text-[12px] text-muted">
+      <span>You pay list <span className="font-mono text-text">{pct(plan.markup)}</span></span>
+      {plan.bestMarkup != null && <span>Holders from <span className="font-mono text-leaf">{pct(plan.bestMarkup)}</span>{free > 0 && <>, {free} models free</>}</span>}
+      <a href="/token#today" className="ml-auto text-[#ff9a5c] hover:underline">Tiers</a>
+    </div>
+  );
+}
+
+function ModelPick({ list, value, onChange, canTop, plan }: { list: ChatModel[]; value: string; onChange: (id: string) => void; canTop: boolean; plan: Plan }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const box = useRef<HTMLDivElement>(null);
@@ -131,6 +157,7 @@ function ModelPick({ list, value, onChange, canTop }: { list: ChatModel[]; value
       {open && (
         <div className="pick-list absolute left-0 top-full z-50 mt-2 w-[min(26rem,90vw)] overflow-hidden rounded-2xl border border-[#3a2418] bg-[#0d0806]" style={{ ["--bay-acc" as string]: "#ff9a5c" }}>
           <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a model or a maker" aria-label="Find a model" className="h-11 w-full border-b border-[#2e1f17] bg-transparent px-4 text-[13px] text-text outline-none placeholder:text-muted" />
+          <PlanLine plan={plan} />
           <ul role="listbox" aria-label="Models" className="max-h-80 overflow-y-auto p-1.5">
             {makers.map((mk) => (
               <li key={mk}>
@@ -142,7 +169,14 @@ function ModelPick({ list, value, onChange, canTop }: { list: ChatModel[]; value
                       <li key={m.id} role="option" aria-selected={m.id === value} onClick={() => (onChange(m.id), setOpen(false), setQ(""))} className={cx("flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-[#ff9a5c]/10", m.id === value && "bg-[#ff9a5c]/10")}>
                         <Monogram maker={m.maker} size={22} />
                         <span className="min-w-0 flex-1 truncate text-[13px] text-text">{m.name}</span>
-                        <span className="shrink-0 font-mono text-[12px] text-muted">{m.pin || m.pout ? `${money(m.pin)} / ${money(m.pout)}` : "Price at launch"}</span>
+                        {m.free ? (
+                          <span className="shrink-0 font-mono text-[12px] text-leaf">Free</span>
+                        ) : (
+                          <span className="shrink-0 text-right font-mono text-[12px] text-muted" title="Per 1M tokens in / out, paid from Credits. Struck through: the model's list price.">
+                            {m.pin || m.pout ? `${money(m.pin)} / ${money(m.pout)}` : "Price at launch"}
+                            {m.listIn != null && m.listIn !== m.pin && <span className="ml-1.5 text-[11px] line-through opacity-60">{`${money(m.listIn)} / ${money(m.listOut ?? 0)}`}</span>}
+                          </span>
+                        )}
                       </li>
                     ))}
                 </ul>
@@ -163,7 +197,7 @@ function ModelPick({ list, value, onChange, canTop }: { list: ChatModel[]; value
               </li>
             )}
             {!shown.length && <li className="px-3 py-6 text-center text-[12.5px] text-muted">No model by that name.</li>}
-            <li className="border-t border-[#2e1f17] px-3 py-2.5 text-[12px] text-muted"><span className="text-[#ff9a5c]">{FULL_MODELS} models</span> for {FULL_TIER.name} holders and above ({FULL_TIER.minCoins.toLocaleString("en-US")} $CORBEL): text, pictures, video, voice and music in one chat.</li>
+            <li className="border-t border-[#2e1f17] px-3 py-2.5 text-[12px] text-muted"><span className="text-[#ff9a5c]">Free chat</span> for $CORBEL holders: the free models, within your daily count. Everyone else pays per message from Credits.</li>
           </ul>
         </div>
       )}
@@ -202,7 +236,7 @@ function Unlock({ limit }: { limit: number }) {
 
 /* ───────────── pictures, film and sound ───────────── */
 type MediaOpt = { id: string; label: string; values: (string | number)[]; default: string | number; unit?: string };
-type MediaM = { id: string; kind: "image" | "video" | "audio"; label: string; maker: string; line: string; seconds: number; options: MediaOpt[]; top?: boolean; needs?: "image" | "video" | null; tool?: boolean };
+type MediaM = { id: string; kind: "image" | "video" | "audio"; label: string; maker: string; line: string; seconds: number; options: MediaOpt[]; top?: boolean; needs?: "image" | "video" | null; tool?: boolean; free?: boolean; from?: number };
 type MediaInfo = { open: boolean; signedIn: boolean; top?: boolean; limits: Record<string, number>; left: Record<string, number> | null; models: MediaM[] };
 type Mode = "text" | "image" | "video" | "audio";
 const MODES: { id: Mode; label: string; icon: string }[] = [
@@ -322,7 +356,7 @@ function MediaCard({ m, onReady }: { m: NonNullable<Msg["media"]>; onReady: (url
 
 export function Chat() {
   const auth = useSession();
-  const [info, setInfo] = useState<{ signedIn: boolean; top?: boolean; left: number | null; limit: number; guestLeft?: number | null; guestPerDay?: number; models: ChatModel[] } | null>(null);
+  const [info, setInfo] = useState<{ signedIn: boolean; top?: boolean; left: number | null; limit: number; guestLeft?: number | null; guestPerDay?: number; models: ChatModel[] } & Plan | null>(null);
   const [convs, setConvs] = useState<Conv[]>([]);
   const [cur, setCur] = useState<string | null>(null);
   const [model, setModel] = useState("");
@@ -375,9 +409,10 @@ export function Chat() {
     () =>
       fetch("/api/chat", { cache: "no-store" })
         .then((r) => r.json())
-        .then((j: { signedIn: boolean; top?: boolean; left: number | null; limit: number; guestLeft?: number | null; guestPerDay?: number; models: ChatModel[] }) => {
+        .then((j: { signedIn: boolean; top?: boolean; left: number | null; limit: number; guestLeft?: number | null; guestPerDay?: number; models: ChatModel[] } & Plan) => {
           setInfo(j);
-          setModel((m) => m || j.models[0]?.id || "");
+          // a holder starts on a free model, so the first message never asks for Credits
+          setModel((m) => m || (j.models.find((x) => x.free) ?? j.models[0])?.id || "");
           // a server that just started may not have its model list yet: ask again shortly
           if (!j.models.length) setTimeout(() => void loadInfo(), 6000);
         })
@@ -596,7 +631,7 @@ export function Chat() {
               </button>
             ))}
           </div>
-          {mode === "text" && info && info.models.length > 0 && <ModelPick list={info.models} value={model} onChange={setModel} canTop={!!info.top} />}
+          {mode === "text" && info && info.models.length > 0 && <ModelPick list={info.models} value={model} onChange={setModel} canTop={!!info.top} plan={info} />}
           {(mode === "image" || mode === "video") && mm && (
             <div className="relative">
               <button type="button" onClick={() => setMpick((v) => !v)} aria-expanded={mpick} className="chat-glass flex h-9 items-center gap-2 rounded-full pl-1.5 pr-3 text-[13px] text-text hover:border-[#ff9a5c]/70">
@@ -626,12 +661,15 @@ export function Chat() {
                               <span className="block truncate text-[13.5px] text-text">{x.label}</span>
                               <span className="block truncate text-[12px] text-muted">{x.line}</span>
                             </span>
-                            <span className="shrink-0 text-[12px] text-muted">{locked ? "Top holders" : `~${x.seconds} s`}</span>
+                            <span className="shrink-0 text-right text-[12px] text-muted">
+                              {locked ? "Top holders" : `~${x.seconds} s`}
+                              {!locked && (x.free || x.from != null) && <span className={cx("block font-mono text-[11.5px]", x.free ? "text-leaf" : "")} title="Paid from Credits at the model's price plus your tier's markup">{x.free ? "Free" : `from $${x.from! < 0.1 ? x.from!.toFixed(3) : x.from!.toFixed(2)}`}</span>}
+                            </span>
                           </button>
                         </li>
                       );
                     })}
-                  <li className="border-t border-[#2e1f17] px-3 py-2.5 text-[12px] text-muted"><span className="text-[#ff9a5c]">{FULL_MODELS} models</span> for {FULL_TIER.name} holders and above ({FULL_TIER.minCoins.toLocaleString("en-US")} $CORBEL): Veo, Sora, Kling, Runway, Flux and more, in full quality.</li>
+                  <li className="border-t border-[#2e1f17] px-3 py-2.5 text-[12px] text-muted"><span className="text-[#ff9a5c]">Free pictures</span> for $CORBEL holders, within your daily count. Video and voice are paid from Credits, at a lower markup for holders.</li>
                 </ul>
               )}
             </div>
@@ -762,6 +800,19 @@ export function Chat() {
                   )}
                 </div>
               )}
+              {/* the plain chat has no chain tools: a token address goes to Ask Corbel, which runs the live check (2026-11-30) */}
+              {(() => {
+                const a = (draft.match(/0x[0-9a-fA-F]{40}/) ?? [...msgs].reverse().find((m) => m.role === "user")?.content.match(/0x[0-9a-fA-F]{40}/))?.[0];
+                return a ? (
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent("corbel:ask", { detail: { q: `Check the token ${a}: can it be sold, the tax, the owner, the liquidity lock.` } }))}
+                    className="mb-2 rounded-full border border-leaf/50 px-3 py-1 text-[12.5px] text-leaf hover:bg-leaf/10"
+                  >
+                    {`Check ${a.slice(0, 6)}…${a.slice(-4)} on the live chain with Ask Corbel`}
+                  </button>
+                ) : null;
+              })()}
               <div className="flex items-end gap-2">
                 <textarea
                   ref={ta}

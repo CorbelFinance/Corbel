@@ -1,7 +1,7 @@
 /**
  * Reward season points. A signed-in wallet earns points for real use of Corbel's tools, each action with a daily cap so
- * clicking cannot farm it; actions that cost money (a swap made through Corbel) earn the most. Holders earn more by
- * tier. Wallets the linker ties to one person share one score. A week's score decides the share of that week's pool
+ * clicking cannot farm it; actions that cost money (a swap made through Corbel) earn the most. Every wallet earns the
+ * same points for the same action (the holder multiplier was removed on 2026-11-28; points already earned stay). Wallets the linker ties to one person share one score. A week's score decides the share of that week's pool
  * (lib/season); every wallet with the points is paid, team wallets never.
  */
 import { createHash } from "node:crypto";
@@ -19,7 +19,7 @@ import { tierOf } from "./tiers";
  * `onchain` actions are counted only after the transaction is read back from the chain; `holders` actions need a tier.
  */
 export const ACTIONS = {
-  // owner, 2026-11-23: points follow effort. A click or a read earns 1 to 3, a deeper tool 5, a one-time setup 10 to 15,
+  // points follow effort. A click or a read earns 1 to 3, a deeper tool 5, a one-time setup 10 to 15,
   // an on-chain action that costs gas or money 15 to 50. Easy actions also get low daily caps, so clicking all day can
   // never beat one real swap.
   check: { block: "check", label: "Check a token", pts: 2, cap: 10 },
@@ -68,12 +68,15 @@ export const REPORTS = {
 } as const;
 export type ReportKind = keyof typeof REPORTS;
 
-/** Team wallets (TEAM_WALLETS, ADMIN_WALLETS on the server) never earn points and never appear on the board. */
-const team = () => new Set(`${process.env.TEAM_WALLETS ?? ""},${process.env.ADMIN_WALLETS ?? ""}`.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
+/**
+ * Wallets that never earn points and never appear on the board: the team (TEAM_WALLETS, ADMIN_WALLETS) and our own
+ * testing wallets (NO_POINTS_WALLETS: they use every tool to check it, with no other rights).
+ */
+const team = () => new Set(`${process.env.TEAM_WALLETS ?? ""},${process.env.ADMIN_WALLETS ?? ""},${process.env.NO_POINTS_WALLETS ?? ""}`.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
 export const isTeam = (w: string) => team().has(w.toLowerCase());
 
-/** Points multiplier by tier: holders earn more, everyone earns. */
-export const MULT: Record<string, number> = { none: 1, light: 1.5, plus: 2, full: 3, core: 4 };
+/** One rate for everyone: no multiplier by tier since 2026-11-28 (points earned before keep their value). */
+export const MULT: Record<string, number> = { none: 1 };
 /** No transaction minimum for prizes: every wallet with the points is paid. */
 export const MIN_TXS = 0;
 
@@ -152,7 +155,6 @@ export function weekStart(week: string): string {
 }
 /** One person, one score: the linker's group, else the wallet. */
 export const personOf = (wallet: string) => limitKey(wallet.toLowerCase()).gid ?? wallet.toLowerCase();
-export const multOf = (wallet: string) => MULT[tierOf(wallet)?.id ?? "none"] ?? 1;
 
 /**
  * Gives the signed-in wallet the points for one action, within the action's daily cap. `ref` makes an action count
@@ -181,7 +183,7 @@ export function award(req: Request, action: Action, ref?: string): number {
     if (("soon" in a && a.soon) || (action === "xray" && HELD.xray) || (action === "preview" && HELD.preview)) return (log("soon"), 0);
     const used = (d.prepare("SELECT COUNT(*) AS n FROM events WHERE who = ? AND day = ? AND action = ?").get(who, day(), action) as { n: number }).n;
     if (used >= a.cap) return (log("cap"), 0);
-    const pts = a.pts * multOf(w);
+    const pts = a.pts;
     const r = d.prepare("INSERT OR IGNORE INTO events (who, wallet, action, pts, day, week, ref, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(who, w, action, pts, day(), weekOf(), ref ?? null, Date.now());
     const ok = Number(r.changes) > 0;
     if (ok) seal();
@@ -296,9 +298,28 @@ export async function isLive(wallet: string): Promise<boolean> {
 export function board(week = weekOf(), limit = 100) {
   const d = db();
   if (!d) return [];
-  const rows = d.prepare("SELECT who, MAX(wallet) AS wallet, SUM(pts) AS pts, COUNT(*) AS actions, MAX(at) AS last FROM events WHERE week = ? GROUP BY who ORDER BY pts DESC, last ASC, who ASC LIMIT ?").all(week, limit) as { who: string; wallet: string; pts: number; actions: number }[];
+  // team and testing wallets are left out of the board, also for points they earned before being listed
+  const rows = (d.prepare("SELECT who, MAX(wallet) AS wallet, SUM(pts) AS pts, COUNT(*) AS actions, MAX(at) AS last FROM events WHERE week = ? GROUP BY who ORDER BY pts DESC, last ASC, who ASC LIMIT ?").all(week, limit + 20) as { who: string; wallet: string; pts: number; actions: number }[]).filter((r) => !isTeam(r.wallet)).slice(0, limit);
   return rows.map((r, i) => ({ rank: i + 1, id: publicId(r.who), wallet: r.wallet, nick: nickOf(r.wallet), tier: tierOf(r.wallet)?.name ?? null, pts: Math.round(r.pts * 10) / 10, actions: r.actions }));
 }
+const SCRIPTED = /headless|puppeteer|playwright|selenium|phantomjs|webdriver|python|curl|wget|node-fetch|axios|go-http|java\//i;
+/** The board's top wallets for the admin panel. Read only. */
+export function review(week = weekOf(), top = 10) {
+  const d = db(), y = sybilDb();
+  return board(week, top).map((b) => {
+    const w = b.wallet.toLowerCase();
+    const caps = (d?.prepare("SELECT COUNT(*) AS n FROM attempts WHERE lower(wallet) = ? AND week = ? AND outcome = 'cap'").get(w, week) as { n: number } | undefined)?.n ?? 0;
+    let browsers: string[] = [], shared: { wallet: string; kind: string; day: string }[] = [];
+    try {
+      browsers = ((y?.prepare("SELECT DISTINCT ua FROM agent WHERE addr = ? ORDER BY day DESC LIMIT 5").all(w) ?? []) as { ua: string }[]).map((r) => r.ua);
+      shared = (y?.prepare("SELECT DISTINCT b.addr AS wallet, a.kind AS kind, a.day AS day FROM traffic a JOIN traffic b ON a.h = b.h AND a.kind = b.kind AND a.day = b.day AND b.addr != a.addr WHERE a.addr = ? ORDER BY a.day DESC LIMIT 10").all(w) ?? []) as typeof shared;
+    } catch {
+      // the tables appear with the first sign-in
+    }
+    return { rank: b.rank, wallet: w, pts: b.pts, actions: b.actions, caps, browsers, scripted: browsers.some((u) => SCRIPTED.test(u)), shared, explorer: `https://robinhoodchain.blockscout.com/address/${w}?tab=txs` };
+  });
+}
+
 export function mine(wallet: string, week = weekOf()) {
   const d = db();
   if (!d) return null;
@@ -306,6 +327,6 @@ export function mine(wallet: string, week = weekOf()) {
   const r = d.prepare("SELECT COALESCE(SUM(pts),0) AS pts FROM events WHERE week = ? AND who = ?").get(week, who) as { pts: number };
   const above = (d.prepare("SELECT COUNT(*) AS n FROM (SELECT who, SUM(pts) AS p FROM events WHERE week = ? GROUP BY who) WHERE p > ?").get(week, r.pts) as { n: number }).n;
   const today = d.prepare("SELECT action, COUNT(*) AS n FROM events WHERE who = ? AND day = ? GROUP BY action").all(who, day()) as { action: string; n: number }[];
-  return { id: publicId(who), pts: Math.round(r.pts * 10) / 10, rank: r.pts > 0 ? above + 1 : null, mult: multOf(wallet), nick: nickOf(wallet), today: Object.fromEntries(today.map((t) => [t.action, t.n])) };
+  return { id: publicId(who), pts: Math.round(r.pts * 10) / 10, rank: r.pts > 0 ? above + 1 : null, mult: 1, nick: nickOf(wallet), today: Object.fromEntries(today.map((t) => [t.action, t.n])) };
 }
 export const holdDays = AI_ACCESS.holdDays;

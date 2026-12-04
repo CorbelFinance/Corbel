@@ -21,4 +21,9 @@ export const MANDATES_POOL = { factory: "0xdea049d3e6df029afe5542d95428ea057f2d4
  *  lifetime cap, then 0.02 more refused as over the cap and slashed. */
 export const MANDATES_V5 = { factory: "0x9e72135ed1e82830eb2705c263033648738637df", mandate: "0x17569593Fcff8e1924F627d11114ff0481808fB7", block: 121560370,
   traded: "0xa57a2d4d41cae24266570076b2a324a9fa2a2ee84024ad02fd83b36f139d28d5", refused: "0x34e938dc9d9f34e0c629256cd8eea3594bd31e4251d375a17158a32ee6f6b9e7" } as const;
+/** The mandate factory on Elysium (2026-11-28, block 12113479; router = ElysiumNoV2, v4 pool manager, USDC bond) and its
+ *  demo mandate: owner the deployer, agent the same agent key as the Robinhood Chain demo; one trade within the rules,
+ *  one too big refused and slashed. */
+export const MANDATES_ELY = { factory: "0x2ac31e9188ba7cfe4c42d4372baca24dbea80f63", mandate: "0xC834Ea4B4A004c54F57E09Cf61dA7c46fdFE7F34", block: 12113479,
+  traded: "0xbfd18191cb0e505ab4d5e46c1e9e3b1bd0ea62c641ecfc84986baa3ebf0d9340", refused: "0x74ec1ddb90397a793b5cbd50c394e9a08cdf6dbdc7fa8f45ce9e1bfa21960da9" } as const;
 export const PREDICT_DEPLOY = { tx: "0x12d4ea31e3abf8a4eeb3727697b94556db913f9424311359e16e49a896b79c39", block: 119405539 } as const;

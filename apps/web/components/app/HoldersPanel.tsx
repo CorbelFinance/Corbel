@@ -70,12 +70,26 @@ export function useHolders(token: string | null) {
     if (!token || !/^0x[0-9a-fA-F]{40}$/.test(token)) return;
     let off = false;
     void Promise.resolve().then(() => (setD(null), setErr(null)));
-    fetch(`/api/holders?token=${token}`)
-      .then((r) => r.json())
-      .then((j: HoldersData & { error?: string }) => !off && (j.error ? setErr(j.error) : setD(j)))
-      .catch(() => !off && setErr("Holders could not be read."));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // a busy token answers "still reading" (202) while its first read runs: ask again every 20 s, up to ~6 minutes
+    const ask = (n: number) =>
+      fetch(`/api/holders?token=${token}`)
+        .then((r) => r.json())
+        .then((j: HoldersData & { error?: string; reading?: boolean }) => {
+          if (off) return;
+          if (j.reading && n < 18) {
+            setErr(j.error ?? "Reading holders…");
+            timer = setTimeout(() => void ask(n + 1), 20_000);
+            return;
+          }
+          if (j.error) setErr(j.error);
+          else (setErr(null), setD(j));
+        })
+        .catch(() => !off && setErr("Holders could not be read."));
+    void ask(0);
     return () => {
       off = true;
+      if (timer) clearTimeout(timer);
     };
   }, [token]);
   return { d, err };

@@ -12,16 +12,48 @@ import { keccak256, toHex, type Hex } from "viem";
 import { board, isLive } from "./points";
 
 export const SEASON = {
-  poolCoins: 5_000_000, // owner, 2026-11-23: 5M this week, from the team wallet 0x2f83…a60b
-  // owner, 2026-11-23: five prizes, the top three and two drawn: 1.5M, 1.25M, 750K, then 750K and 750K
+  poolCoins: 5_000_000, // 5M this week, from the team wallet 0x2f83…a60b
+  // five prizes, the top three and two drawn: 1.5M, 1.25M, 750K, then 750K and 750K
   podium: [0.3, 0.25, 0.15],
   pointsShare: 0,
   drawShare: 0.3,
   drawWinners: 2,
   minPoints: 30,
   weeks: 1,
-  claimDays: 14, // owner, 2026-11-23: unclaimed coins are burned after 14 days (CorbelDrop claimWindow at deploy)
+  claimDays: 14, // unclaimed coins are burned after 14 days (CorbelDrop claimWindow at deploy)
 } as const;
+
+/**
+ * The pool of each week: week 1 (2026-W48) paid 5M; from week 2 (2026-W49) the pool is 10M, with
+ * the same split, so every prize doubles. Kept per week so a past week's payouts never change.
+ */
+const POOLS: Record<string, number> = { "2026-W48": 5_000_000 };
+export const poolFor = (week: string) => POOLS[week] ?? 10_000_000;
+
+/** Closed weeks, as paid: the public record behind the history switch on /rewards. One entry per week, added at payout. */
+export const HISTORY: {
+  week: string;
+  pool: number;
+  lock: string;
+  tx: string;
+  winners: { place: string; who: string; pts: number; prize: number }[];
+  burned: number;
+  note: string;
+}[] = [
+  {
+    week: "2026-W48",
+    pool: 5_000_000,
+    lock: "https://hoodlock.tech/proof/lock/804",
+    tx: "0xc7b2d308b8d605af482ad91ad69dd15c3ac309efba0f64a94a88f6776a881d41",
+    winners: [
+      { place: "1st", who: "0x0f02…7233", pts: 332, prize: 1_500_000 },
+      { place: "2nd", who: "0x9837…5995", pts: 53, prize: 1_250_000 },
+      { place: "3rd", who: "0x2254…bc12", pts: 39, prize: 750_000 },
+    ],
+    burned: 1_562_599,
+    note: "Nobody else reached 30 points, so the two drawn prizes were burned.",
+  },
+];
 
 export type Payout = { wallet: string; nick: string | null; pts: number; podium: number; points: number; draw: number; total: number };
 
@@ -42,7 +74,7 @@ export async function payouts(week: string, seed: Hex | null): Promise<{ eligibl
   const all = board(week, Number.MAX_SAFE_INTEGER);
   const ok: typeof all = [];
   for (const r of all) if (r.pts >= SEASON.minPoints && (await isLive(r.wallet))) ok.push(r);
-  const pool = SEASON.poolCoins;
+  const pool = poolFor(week);
   const sum = ok.reduce((a, r) => a + r.pts, 0) || 1;
   const rows = new Map<string, Payout>(ok.map((r) => [r.wallet, { wallet: r.wallet, nick: r.nick, pts: r.pts, podium: 0, points: (pool * SEASON.pointsShare * r.pts) / sum, draw: 0, total: 0 }]));
   ok.slice(0, 3).forEach((r, i) => (rows.get(r.wallet)!.podium = pool * SEASON.podium[i]!));

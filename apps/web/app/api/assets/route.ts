@@ -1,5 +1,16 @@
 import { searchTicker, tokenMeta } from "@corbel/indexer";
 import { guardWait } from "@/lib/guard";
+import { netOf } from "@/lib/net";
+import { elyTokens } from "@/lib/elysium";
+
+/** Elysium: the traded tokens matched by ticker, name or address. */
+async function elyItems(q: string) {
+  const s = q.replace(/^\$/, "").toLowerCase();
+  const rows = (await elyTokens()).rows;
+  const hit = /^0x[0-9a-f]{40}$/.test(s) ? rows.filter((r) => r.address === s) : rows.filter((r) => r.symbol.toLowerCase().startsWith(s) || r.name.toLowerCase().includes(s));
+  if (!hit.length && /^0x[0-9a-f]{40}$/.test(s)) return [{ address: s, symbol: null, name: null, pools: null }];
+  return hit.slice(0, 8).map((r) => ({ address: r.address, symbol: r.symbol, name: r.name, pools: r.pairs }));
+}
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -23,6 +34,10 @@ export async function GET(req: Request) {
   const g = await guardWait(req, "assets");
   if ("blocked" in g) return g.blocked;
   try {
+    if (netOf(req) === "elysium") {
+      const q = (new URL(req.url).searchParams.get("q") ?? "").trim();
+      return Response.json({ items: q && q.length <= 64 ? await elyItems(q) : [] });
+    }
     return await handle(req);
   } finally {
     g.release();

@@ -5,6 +5,7 @@
  * hook is set, and x-corbel-event = the event id. A hook that fails 20 times in a row is switched off.
  */
 import { createHmac, randomBytes } from "node:crypto";
+import { runsJobs } from "@/lib/role";
 import { publicUrl, resolvesPublic } from "./safeFetch";
 import { store } from "./store";
 import { tierOf } from "./tiers";
@@ -51,6 +52,7 @@ async function post(owner: string, e: WatchEvent) {
 const G = globalThis as unknown as { __corbelHooks?: boolean };
 /** Subscribes the webhook sender to the watch engine, once per process. */
 export function startWebhooks() {
+  if (!runsJobs()) return; // a web process leaves this to the worker (lib/role)
   if (G.__corbelHooks) return;
   G.__corbelHooks = true;
   onWatchEvent((e) => {

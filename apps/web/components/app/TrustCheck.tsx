@@ -5,7 +5,7 @@
  * one line, seven checks as rows, next steps at the side. While the chain is read, the seven steps light
  * up in order so the wait shows what is happening. No sign-in: anyone can check any token.
  */
-import { TeamClaim } from "./TeamClaim";
+import { HoldersPanel } from "./HoldersPanel";
 import Link from "next/link";
 import { ProjectResearch } from "./ProjectResearch";
 import { RealityCheck } from "./RealityCheck";
@@ -14,12 +14,15 @@ import { EXAMPLE_TRUST_REPORT, type TrustReport } from "@corbel/data";
 import { cx } from "@corbel/ui";
 import { CopyButton } from "../docs/CopyButton";
 import { WatchButton } from "./WatchButton";
+import { PostVerdict } from "./PostVerdict";
 import { short, Verdict } from "./kit";
 import { LaunchWaivers, type WaiversIn } from "./LaunchWaivers";
 import { BuyerRetention } from "./BuyerRetention";
+import { TeamClaim } from "./TeamClaim";
 import { briefOf, score, shareLine, type Check as ScoreCheck, type HoldersIn, type MarketIn } from "./score";
 import { useHolders } from "./HoldersPanel";
 import { ScanOrb } from "./TokenPulse";
+import { useNet } from "./useNet";
 
 const MARK = {
   pass: { sign: "✓", word: "Pass", cls: "text-leaf", row: "" },
@@ -46,6 +49,11 @@ const TRY = [
   { label: "WETH", q: "0x0bd7d308f8e1639fab988df18a8011f41eacad73" },
   { label: "TSLA", q: "0x322F0929c4625eD5bAd873c95208D54E1c003b2d" },
   { label: "NVDA lookalike", q: "0x207aa8fb30274c2d1102c59eb175278a659b981b" },
+];
+/** The same on Elysium: its busiest token, its main dollar and a launchpad token, read on 2026-11-28. */
+const TRY_ELY = [
+    { label: "USDC", q: "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65" },
+  { label: "MONTRA", q: "0x063f7cc5339f92a5fd7baf3d22233044fda1f327" },
 ];
 
 type Candidate = { address: string; symbol: string | null; name: string | null; pools: number };
@@ -77,7 +85,14 @@ function verdict(r: TrustReport) {
   return { tone: "pass" as const, text: "Every check passed. Still not a guarantee." };
 }
 
+/** Data coverage (roadmap): how much of the check could actually be read; an unread check scores as unknown. */
+function coverage(checks: { result: string; source?: { partial?: boolean } }[]) {
+  const read = checks.filter((c) => c.result !== "unknown" && !c.source?.partial).length;
+  return read === checks.length ? `all ${checks.length} checks fully read` : `data read: ${read} of ${checks.length} checks`;
+}
+
 export function TrustCheck() {
+  const ely = useNet() === "elysium";
   const [q, setQ] = useState("");
   const [s, setS] = useState<State>({ kind: "done", report: EXAMPLE_TRUST_REPORT });
   const [step, setStep] = useState(0);
@@ -96,7 +111,7 @@ export function TrustCheck() {
     return () => clearInterval(id);
   }, [s.kind]);
 
-  async function check(value: string): Promise<void> {
+  async function check(value: string, retried = false): Promise<void> {
     const v = value.trim();
     if (!v) return;
     const isAddr = /^0x[0-9a-fA-F]{40}$/.test(v);
@@ -104,6 +119,12 @@ export function TrustCheck() {
     try {
       const [r] = await Promise.all([fetch(`/api/token?q=${encodeURIComponent(v)}`), new Promise((ok) => setTimeout(ok, isAddr ? STEPS.length * 450 : 0))]);
       const j = await r.json();
+      // the server keeps a slow check running: ask again once, half a minute later, instead of leaving an error
+      if (r.status === 503 && (j as { pending?: boolean }).pending && !retried) {
+        setS({ kind: "loading", what: "The chain is slow right now: still checking" });
+        await new Promise((ok) => setTimeout(ok, 30_000));
+        return check(v, true);
+      }
       if (!r.ok) return setS({ kind: "error", msg: (j as { error: string }).error });
       if ("candidates" in j) {
         const list = (j as { candidates: Candidate[] }).candidates;
@@ -141,6 +162,7 @@ export function TrustCheck() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once on arrival, by design
   }, []);
 
+  const [empty, setEmpty] = useState(false);
   const run = (v: string) => {
     setQ(v);
     void check(v);
@@ -163,13 +185,16 @@ export function TrustCheck() {
         role="search"
         onSubmit={(e) => {
           e.preventDefault();
+          // an empty field says what to do instead of doing nothing (2026-11-30)
+          if (!q.trim()) return setEmpty(true);
+          setEmpty(false);
           void check(q);
         }}
         className="rounded-2xl border border-[#242424] bg-[#131313] p-4"
       >
         <div className="flex flex-wrap items-center gap-3">
           <label htmlFor="token" className="text-[15px] font-semibold text-text">
-            Token check
+            Corbel Check
           </label>
           <span className="text-[13px] text-muted">Seven reads of the live chain before you buy. No sign-in, nothing is sent.</span>
         </div>
@@ -182,9 +207,10 @@ export function TrustCheck() {
             {s.kind === "loading" ? "Reading…" : "Check"}
           </button>
         </div>
+        {empty && <p className="mt-2 text-[13px] text-amber">Paste a token&apos;s contract address or type a ticker such as NVDA, then press Check.</p>}
         <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[12px]">
           <span className="mr-1 text-muted">Try</span>
-          {TRY.map((x) => (
+          {(ely ? TRY_ELY : TRY).map((x) => (
             <button key={x.q} type="button" onClick={() => run(x.q)} className="rounded-full border border-[#242424] bg-[#181818] px-3 py-1 text-text hover:border-ui/60">
               {x.label}
             </button>
@@ -273,7 +299,7 @@ export function TrustCheck() {
                   kicker={report.example ? "Example report · can you sell it" : `${sym} · ${short(report.token)} · can you sell it`}
                   tone={notToken || exit?.result === "fail" || fails ? "bad" : warns ? "caution" : "good"}
                   value={notToken ? "Not a token" : sc ? <>{sc.total}<span className="text-[0.45em] text-muted">/90</span></> : `${passed}/${report.checks.length}`}
-                  valueLabel={notToken ? "no score: nothing here can be traded" : sc ? `Corbel score, ${sc.total} of a possible 90 · ${sc.tag}` : "checks passed"}
+                  valueLabel={notToken ? "no score: nothing here can be traded" : sc ? `Corbel score, ${sc.total} of a possible 90 · ${sc.tag} · ${coverage(report.checks as { result: string; source?: { partial?: boolean } }[])}` : "checks passed"}
                   source={report.meta?.block ? `chain · block ${Number(report.meta.block).toLocaleString("en-US")} · read in ${(report.meta.ms / 1000).toFixed(1)} s` : undefined}
                   facts={[
                     ["Checks passed", `${passed} of ${report.checks.length}`],
@@ -355,6 +381,7 @@ export function TrustCheck() {
                             </td>
                             <td className="px-2 py-3 align-top text-muted">
                               {c.reason}
+                              {c.id === "tax" && <TaxTrail trail={(report as { taxTrail?: Trail }).taxTrail} />}
                               {c.source && (
                                 <span className="mt-1 block font-mono text-[11.5px] text-muted/80" title={`Read ${new Date(c.source.at).toISOString().replace("T", " ").slice(0, 19)} UTC`}>
                                   {`From ${c.source.from}${c.source.block ? ` · block ${Number(c.source.block).toLocaleString("en-US")}` : ""} · ${new Date(c.source.at).toISOString().slice(11, 16)} UTC`}
@@ -401,6 +428,7 @@ export function TrustCheck() {
                     </button>
                   )}
                 </div>
+                {!ely && !report.example && !notToken && <PostVerdict token={report.token} />}
                 <div className="rounded-2xl border border-[#242424] bg-[#131313] p-4 text-[13px] text-muted">
                   <p className="font-semibold text-text">How to read it</p>
                   <ul className="mt-2 space-y-1">
@@ -412,14 +440,41 @@ export function TrustCheck() {
                 </div>
               </aside>
             </div>
-            {!report.example && !notToken && <TeamClaim token={report.token} />}
-            {!report.example && (report as { waivers?: WaiversIn }).waivers && <LaunchWaivers w={(report as { waivers?: WaiversIn }).waivers!} />}
-            {!report.example && !notToken && <BuyerRetention token={report.token} />}
-            {!report.example && <ProjectResearch token={report.token} />}
-            {!report.example && <RealityCheck token={report.token} />}
+            {/* who holds it, from the launch on: snipers in the first ~30 s, same-block bundles, fresh wallets, the creator
+                (the launch questions people ask first, 2026-11-29); not part of the score */}
+            {!report.example && !notToken && (
+              <div className="mt-4">
+                <HoldersPanel token={report.token} symbol={report.meta?.symbol ?? ""} />
+              </div>
+            )}
+            {!ely && !report.example && !notToken && <TeamClaim token={report.token} />}
+            {!ely && !report.example && (report as { waivers?: WaiversIn }).waivers && <LaunchWaivers w={(report as { waivers?: WaiversIn }).waivers!} />}
+            {!ely && !report.example && !notToken && <BuyerRetention token={report.token} />}
+            {!ely && !report.example && <ProjectResearch token={report.token} />}
+            {!ely && !report.example && <RealityCheck token={report.token} />}
           </>
         )}
       </div>
     </div>
+  );
+}
+
+type Trail = { block: string | null; day: string; result: string }[];
+
+/** Roadmap "Tax that changed": the tax verdict at the blocks of this token's earlier checks, marked when it moved. */
+function TaxTrail({ trail }: { trail?: Trail }) {
+  if (!trail || trail.length < 2) return null;
+  const at = (t: Trail[number]) => (t.block ? `block ${Number(t.block).toLocaleString("en-US")}` : t.day);
+  const moves = trail.filter((t, i) => i > 0 && t.result !== trail[i - 1]!.result);
+  if (!moves.length)
+    return <span className="mt-1 block text-[12.5px] text-muted">{`Same tax verdict at the last ${trail.length} checks, ${at(trail[0]!)} to ${at(trail[trail.length - 1]!)}.`}</span>;
+  return (
+    <span className="mt-1 block text-[12.5px] text-amber">
+      {`The tax verdict moved ${moves.length === 1 ? "once" : `${moves.length} times`}: `}
+      {trail
+        .filter((t, i) => i === 0 || t.result !== trail[i - 1]!.result)
+        .map((t) => `${t.result} at ${at(t)}`)
+        .join(" → ")}
+    </span>
   );
 }

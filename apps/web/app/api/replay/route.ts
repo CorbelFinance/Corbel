@@ -1,6 +1,7 @@
 import { redact } from "@corbel/data/chain";
 import { guardWait } from "@/lib/guard";
-import { replay } from "@/lib/replay";
+import { replay, replayElysium } from "@/lib/replay";
+import { netOf } from "@/lib/net";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -16,16 +17,18 @@ const cache = (G.__corbelReplay ??= new Map());
 export async function GET(req: Request) {
   const tx = (new URL(req.url).searchParams.get("tx") ?? "").trim().toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(tx)) return Response.json({ error: "Paste a transaction hash: 0x and 64 characters." }, { status: 400 });
-  const hit = cache.get(tx);
+  const ely = netOf(req) === "elysium";
+  const key = `${ely ? "ely:" : ""}${tx}`;
+  const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL) return Response.json(hit.body);
-  if (!process.env.RPC_URL) return Response.json({ error: "Chain reads are paused." }, { status: 503 });
+  if (!ely && !process.env.RPC_URL) return Response.json({ error: "Chain reads are paused." }, { status: 503 });
   const g = await guardWait(req, "wallet", 30_000);
   if ("blocked" in g) return g.blocked;
   try {
-    const body = await replay(tx);
+    const body = await (ely ? replayElysium(tx) : replay(tx));
     if (!("error" in body)) {
       if (cache.size > 300) cache.delete(cache.keys().next().value!);
-      cache.set(tx, { at: Date.now(), body });
+      cache.set(key, { at: Date.now(), body });
     }
     return Response.json(body, { status: "error" in body ? 404 : 200 });
   } catch (e) {

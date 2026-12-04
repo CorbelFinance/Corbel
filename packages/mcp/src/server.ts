@@ -1,8 +1,10 @@
 /**
- * Corbel MCP server (stdio). Gives an AI agent Corbel's read-only tools: Trust checks, simulated quotes, a
- * pre-trade guard, the new pool radar and the mandate lab. It never signs or sends anything; every tool is a GET to the Corbel API.
+ * Corbel MCP server (stdio). Gives an AI agent Corbel's read-only tools: Trust checks, simulated quotes, ready unsigned swaps, a
+ * pre-trade guard, the new pool radar and the mandate lab. It never signs or sends anything on chain.
+ * With CORBEL_KEY (a Corbel model key, cm_…) it also makes pictures, video and voice, paid from the key owner's Credits
+ * (roadmap "Studio and GPUs over MCP", 2026-12-02). The key is only sent to the Corbel API and never printed.
  *
- *   node --experimental-strip-types packages/mcp/src/server.ts      (CORBEL_API, default https://corbel.finance)
+ *   node --experimental-strip-types packages/mcp/src/server.ts      (CORBEL_API, default https://corbel.finance; CORBEL_KEY optional)
  *
  * No dependencies: MCP is JSON-RPC 2.0, one message per line on stdin/stdout. Logs go to stderr only.
  */
@@ -11,7 +13,8 @@ import { createInterface } from "node:readline";
 const API = (process.env.CORBEL_API ?? "https://corbel.finance").replace(/\/$/, "");
 const PROTOCOL = "2025-06-18";
 
-type Tool = { name: string; description: string; inputSchema: Record<string, unknown>; path: (a: Record<string, unknown>) => string };
+type Tool = { name: string; description: string; inputSchema: Record<string, unknown>; path: (a: Record<string, unknown>) => string; post?: (a: Record<string, unknown>) => unknown; key?: boolean };
+const KEY = (process.env.CORBEL_KEY ?? "").trim();
 
 const str = (v: unknown, max = 64) => String(v ?? "").trim().slice(0, max);
 
@@ -35,6 +38,22 @@ const TOOLS: Tool[] = [
       required: ["from", "to", "amount"],
     },
     path: (a) => `/api/quote?from=${encodeURIComponent(str(a.from))}&to=${encodeURIComponent(str(a.to))}&amount=${encodeURIComponent(str(a.amount, 40))}`,
+  },
+  {
+    name: "swap_plan",
+    description: "Ready transactions for a swap from a given wallet: the approvals it still needs and the swap itself, already run as if signed at the latest block (what arrives, gas, or where it stops). Returns unsigned transactions for the agent's own wallet to sign; nothing is signed or sent here.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "ETH, USDG or a token address" },
+        to: { type: "string", description: "ETH, USDG or a token address" },
+        amount: { type: "string", description: "Human amount of `from`, e.g. 25" },
+        wallet: { type: "string", description: "The 0x wallet that will sign" },
+        slippage: { type: "number", description: "Largest slippage as a fraction, 0.01 = 1%", default: 0.01 },
+      },
+      required: ["from", "to", "amount", "wallet"],
+    },
+    path: (a) => `/api/swap/plan?from=${encodeURIComponent(str(a.from))}&to=${encodeURIComponent(str(a.to))}&amount=${encodeURIComponent(str(a.amount, 40))}&wallet=${encodeURIComponent(str(a.wallet, 42))}&slippage=${Math.min(0.5, Math.max(0.0005, Number(a.slippage ?? 0.01) || 0.01))}`,
   },
   {
     name: "trade_guard",
@@ -83,6 +102,35 @@ const TOOLS: Tool[] = [
     inputSchema: { type: "object", properties: { scenario: { type: "string", description: "Scenario id from mandate_scenarios" } }, required: ["scenario"] },
     path: (a) => `/api/mandate?s=${encodeURIComponent(str(a.scenario, 40))}`,
   },
+  {
+    name: "media_models",
+    description: "The picture, video and voice models with their options and the most one run with the default options may cost in USD.",
+    inputSchema: { type: "object", properties: {} },
+    path: () => "/api/v1/media",
+  },
+  {
+    name: "media_create",
+    description: "Start a picture, video or voice job paid from the Credits of the CORBEL_KEY owner. Returns a job id; ask media_status until it is done.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        model: { type: "string", description: "A model id from media_models" },
+        prompt: { type: "string", description: "What to make, or the words to speak" },
+        options: { type: "object", description: "Options from media_models, e.g. {\"aspect_ratio\": \"16:9\"}" },
+      },
+      required: ["model", "prompt"],
+    },
+    path: () => "/api/v1/media",
+    post: (a) => ({ model: str(a.model, 80), prompt: str(a.prompt, 3000), options: a.options && typeof a.options === "object" ? a.options : undefined }),
+    key: true,
+  },
+  {
+    name: "media_status",
+    description: "Whether a media job is working, done or failed. When done, the url opens with the same CORBEL_KEY.",
+    inputSchema: { type: "object", properties: { id: { type: "string", description: "The id media_create returned" } }, required: ["id"] },
+    path: (a) => `/api/v1/media?id=${encodeURIComponent(str(a.id, 40))}`,
+    key: true,
+  },
 ];
 
 function send(msg: unknown) {
@@ -93,7 +141,9 @@ async function callTool(name: string, args: Record<string, unknown>) {
   const t = TOOLS.find((x) => x.name === name);
   if (!t) return { isError: true, content: [{ type: "text", text: `Unknown tool ${name}` }] };
   try {
-    const r = await fetch(API + t.path(args ?? {}), { headers: { accept: "application/json" }, signal: AbortSignal.timeout(90_000) });
+    if (t.key && !KEY) return { isError: true, content: [{ type: "text", text: "Set CORBEL_KEY to a Corbel model key (cm_…) to use this tool. Make one on corbel.finance in AI & GPUs, Credits." }] };
+    const headers: Record<string, string> = { accept: "application/json", ...(t.key ? { authorization: `Bearer ${KEY}` } : {}), ...(t.post ? { "content-type": "application/json" } : {}) };
+    const r = await fetch(API + t.path(args ?? {}), { method: t.post ? "POST" : "GET", headers, body: t.post ? JSON.stringify(t.post(args ?? {})) : undefined, signal: AbortSignal.timeout(90_000) });
     const text = await r.text();
     return { isError: !r.ok, content: [{ type: "text", text }] };
   } catch (e) {

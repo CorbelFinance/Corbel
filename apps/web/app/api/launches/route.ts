@@ -24,8 +24,16 @@ export async function GET(req: Request) {
   const g = await guardWait(req, "launches");
   if ("blocked" in g) return g.blocked;
   try {
+    if ((await import("@/lib/net")).netOf(req) === "elysium") {
+      const [{ elyLaunchesBody }, { elyBps }] = await Promise.all([import("@/lib/elysiumIndex"), import("@/lib/elyAdapt")]);
+      const body = await elyLaunchesBody((await elyBps()).bps);
+      // the first read of Elysium's launches walks the whole chain once: say so rather than show zeros
+      if (!body.head) return Response.json({ error: "Reading every Elysium launch for the first time. Try again in a minute." }, { status: 503 });
+      return Response.json(body);
+    }
     const res = await handle();
-    if (res.ok) award(req, "launches");
+    // panels on other pages (home, the loader, status) pass auto=1 and earn nothing (2026-12-01)
+    if (res.ok && new URL(req.url).searchParams.get("auto") !== "1") award(req, "launches");
     return res;
   } finally {
     g.release();

@@ -5,6 +5,8 @@
  * what the price move took back, and what an LP kept. Above, the curve and the record; at the side, what a chosen
  * amount would have kept over the window. The past, read from the chain; nothing here is a promise.
  */
+import { Backtest } from "./Backtest";
+import { ReceivedFees } from "./ReceivedFees";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { cx } from "@corbel/ui";
@@ -15,12 +17,22 @@ import { PoolHealth } from "./PoolHealth";
 
 type Daily = { day: number; swaps: number; vol: number; fees: number; liq: number; move: number; fy: number; il: number; net: number };
 type Days = { n: number; paid: number; curve: number[]; avgApr: number; feesBack: number | null; steadiness: number; total: number; daily: Daily[] };
-type Row = { token: string; symbol: string; pair: string; base: string; liquidity: number; volume: number; fees: number; apr: number | null; swaps: number; days: Days | null; covered: number };
+type Row = { token: string; symbol: string; pair: string; base: string; liquidity: number; volume: number; fees: number; apr: number | null; swaps: number; days: Days | null; covered: number; kind?: "v2" | "v3" | "v4"; feeRate?: number | null };
 
 const usd = (v: number) => (Math.abs(v) >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : Math.abs(v) >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(2)}`);
 const pct = (v: number, d = 2) => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(d)}%`;
 const date = (day: number) => new Date(day * 86_400_000).toISOString().slice(5, 10);
 const SCAN = "https://robinhoodchain.blockscout.com/address/";
+/** a V2 pair's fee, in percent */
+const V2_FEE_PCT = 0.3;
+/** "Uniswap V2 · 0.3% fee", or the v4 pool's own fee ("set per swap" when a hook sets it) */
+const venue = (r: { kind?: "v2" | "v3" | "v4"; feeRate?: number | null }) =>
+  r.kind === "v4" || r.kind === "v3"
+    ? `Uniswap ${r.kind === "v4" ? "v4" : "V3"} · ${r.feeRate == null ? "fee set per swap" : `${+(r.feeRate * 100).toFixed(2)}% fee`}`
+    : `Uniswap V2 · ${V2_FEE_PCT}% fee`;
+/** the explorer page: a V2 pair is an address; a v4 pool lives in the pool manager, so its token's page */
+// the explorer of the chosen network (read after the page has its data)
+const scanOf = (r: { kind?: "v2" | "v3" | "v4"; pair: string; token: string }) => (typeof document !== "undefined" && document.cookie.includes("corbel_net=elysium") ? "https://elysium.kinetiq.xyz/explorer/address/" : SCAN) + (r.kind === "v4" ? r.token : r.pair);
 
 function Curve({ v, h = 180 }: { v: number[]; h?: number }) {
   const w = 900;
@@ -47,6 +59,18 @@ export function EarnPool({ pair }: { pair: string }) {
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { rows?: Row[] } | null) => !off && setRow(j?.rows?.find((x) => x.pair.toLowerCase() === pair.toLowerCase()) ?? null))
       .catch(() => !off && setRow(null));
+    return () => {
+      off = true;
+    };
+  }, [pair]);
+  // roadmap "Liquidity in and out": deposits and withdrawals in this pool over the last 7 days, never trading
+  const [flows, setFlows] = useState<{ added: number; pulled: number; adds: number; pulls: number; priced: "exact" | "today" } | null>(null);
+  useEffect(() => {
+    let off = false;
+    fetch(`/api/earn/flows?pair=${pair}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => !off && setFlows(j && typeof j.added === "number" ? j : null))
+      .catch(() => undefined);
     return () => {
       off = true;
     };
@@ -78,14 +102,24 @@ export function EarnPool({ pair }: { pair: string }) {
         <TokenAvatar address={row.token} symbol={row.symbol} size={48} />
         <div className="min-w-0">
           <h1 className="font-display text-3xl tracking-tight text-text">{`${row.symbol}/${base}`}</h1>
-          <p className="text-[13px] text-muted">{`Uniswap V2 · 0.3% fee · ${usd(row.liquidity)} deep · ${row.swaps.toLocaleString("en")} swaps in the last day`}</p>
+          <p className="text-[13px] text-muted">{`${venue(row)} · ${usd(row.liquidity)} deep · ${row.swaps.toLocaleString("en")} swaps in the last day`}</p>
+          {flows && (
+            <p className="mt-0.5 font-mono text-[12.5px]">
+              <span className="text-muted">Last 7 days </span>
+              <span className="text-leaf">{`+${usd(flows.added)} added in ${flows.adds}`}</span>
+              <span className="text-muted"> · </span>
+              <span className="text-flesh">{`−${usd(flows.pulled)} pulled in ${flows.pulls}`}</span>
+              <span className="text-muted">{` · net ${flows.added - flows.pulled >= 0 ? "+" : "−"}${usd(Math.abs(flows.added - flows.pulled))}`}</span>
+              {flows.priced === "today" && <span className="text-muted"> · valued at today&apos;s price</span>}
+            </p>
+          )}
         </div>
         <span className="ml-auto flex gap-2">
           <Link href={`/app/trade/terminal?token=${row.token}`} className="rounded-xl border border-line px-4 py-2.5 text-[13px] text-text hover:border-ui/60">
             Chart
           </Link>
-          <a href={`${SCAN}${row.pair}`} target="_blank" rel="noreferrer" className="rounded-xl border border-line px-4 py-2.5 text-[13px] text-text hover:border-ui/60">
-            Pool on the explorer ↗
+          <a href={scanOf(row)} target="_blank" rel="noreferrer" className="rounded-xl border border-line px-4 py-2.5 text-[13px] text-text hover:border-ui/60">
+            {row.kind === "v4" ? "Token on the explorer ↗" : "Pool on the explorer ↗"}
           </a>
         </span>
       </header>
@@ -177,14 +211,22 @@ export function EarnPool({ pair }: { pair: string }) {
               ))}
             </dl>
             <div className="mt-4 border-t border-line pt-4">
-              <EarnDeposit pair={row.pair} token={row.token} symbol={row.symbol} base={row.base} apr={d?.avgApr ?? row.apr ?? 0} />
+              {row.kind === "v4" || row.kind === "v3" ? (
+                <p className="text-[13px] leading-relaxed text-muted">A concentrated pool: liquidity goes in a price range you choose, on the pool&apos;s venue. These numbers are for the whole pool; a narrow range earns more and loses more.</p>
+              ) : (
+                <EarnDeposit pair={row.pair} token={row.token} symbol={row.symbol} base={row.base} apr={d?.avgApr ?? row.apr ?? 0} />
+              )}
             </div>
           </section>
           <p className="px-1 text-[12px] text-muted">Read from the pool&apos;s own swaps and reserves, day by day. A bigger position than the pool&apos;s volume earns a smaller share of fees. The past, not a promise.</p>
         </aside>
       </div>
-      <PoolHealth pair={row.pair} />
-      <PoolFeeHistory pair={row.pair} />
+      {/* roadmap "Backtest a position": the same days, for a position with your own range and start day */}
+      {row.days?.daily && row.days.daily.length >= 2 && <Backtest daily={row.days.daily} kind={row.kind} symbol={row.symbol} base={row.base} />}
+      {/* both read a V2 pair's own reserves and events */}
+      <ReceivedFees pair={row.pair} />
+      {(row.kind ?? "v2") === "v2" && <PoolHealth pair={row.pair} />}
+      {(row.kind ?? "v2") === "v2" && <PoolFeeHistory pair={row.pair} />}
     </div>
   );
 }

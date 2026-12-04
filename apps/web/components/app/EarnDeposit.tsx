@@ -127,7 +127,7 @@ export function EarnDeposit({ pair, token, symbol, base, apr }: { pair: string; 
   // the token check on the pool's token, before anything is signed
   useEffect(() => {
     let off = false;
-    fetch(`/api/token?q=${token}`)
+    fetch(`/api/token?q=${token}&auto=1`)
       .then((r) => r.json())
       .then((j: Check) => !off && setCheck(j))
       .catch(() => !off && setCheck({ error: "The check did not answer." }));

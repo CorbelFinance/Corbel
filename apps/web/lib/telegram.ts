@@ -8,8 +8,10 @@
  * Full and Core holders' alerts are sent before everyone else's in each sweep.
  */
 import { randomBytes } from "node:crypto";
+import { runsJobs } from "@/lib/role";
 import { AI_ACCESS, TOKEN, hasFull } from "@corbel/config";
-import { buildReport, getClient, parseAddress, redact } from "@corbel/data/chain";
+import { getClient, parseAddress, redact } from "@corbel/data/chain";
+import { buildReport } from "@/lib/reportSlots";
 import { creatorRecord, launchCreator, launchTx, launcherHistory, poolLauncher, sameTicker, v4PoolsFor } from "@corbel/indexer";
 import { store } from "./store";
 import { tierOf } from "./tiers";
@@ -144,13 +146,14 @@ async function deliver(e: WatchEvent) {
     .map((w) => ({ ...w, chat: linkedChat(w.owner), tier: tierOf(w.owner) }))
     .filter((w) => w.chat !== null && w.tier && (w.tier.alerts === null || w.rank < w.tier.alerts))
     .sort((a, b) => Number(hasFull(b.tier)) - Number(hasFull(a.tier)));
-  const link = e.kind === "drain" ? `${SITE}/app/portfolio?address=${e.token}` : `${SITE}/app/trust/check?q=${e.token}`;
+  const link = e.kind === "loan" ? `${SITE}/app/stocks/loan` : e.kind === "drain" ? `${SITE}/app/portfolio?address=${e.token}` : ["creator", "whale", "pool", "curve"].includes(e.kind) ? `${SITE}/app/trade/terminal?token=${e.token}` : `${SITE}/app/trust/check?q=${e.token}`;
   for (const w of who) await send(w.chat!, `${e.symbol}: ${e.text}\n${link}`);
 }
 
 const G = globalThis as unknown as { __corbelTg?: { on: boolean } };
 /** Starts the bot once per process: the long-poll for messages and the alert delivery. Off without a token. */
 export function startTelegram() {
+  if (!runsJobs()) return; // a web process leaves this to the worker (lib/role)
   if (!telegramOn() || G.__corbelTg?.on) return;
   G.__corbelTg = { on: true };
   onWatchEvent((e) => void deliver(e));

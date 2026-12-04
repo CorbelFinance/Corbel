@@ -8,7 +8,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useLinked } from "@/components/app/wallet";
 
 type Tier = { id: string; name: string; minCoins: number };
-type Card = { block: string; balance: number; held: number | null; locked?: number; holdDays: number; tier: Tier | null; next: (Tier & { missing: number }) | null; tiers: Tier[]; burned: number };
+type Card = { block: string; balance: number; held: number | null; locked?: number; holdDays: number; tier: Tier | null; next: (Tier & { missing: number }) | null; tiers: Tier[]; burned: number; badges?: { week: string; place: number; badge: string }[]; boost?: { id: string; name: string } | null };
+/** "Champion · 2026-W50" for the newest podium, with how many more there are. */
+const badgeLine = (b: NonNullable<Card["badges"]>) => (b.length ? `Paper league ${b[0]!.badge} · ${b[0]!.week}${b.length > 1 ? ` · ${b.length} podiums` : ""}` : null);
 const ADDR = /^0x[0-9a-fA-F]{40}$/;
 const big = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : v.toFixed(0));
 
@@ -45,6 +47,12 @@ function cardImage(c: Card): string {
     x.fillStyle = "rgba(255,255,255,.7)";
     x.font = "500 30px system-ui,-apple-system,Segoe UI,sans-serif";
     x.fillText(`${big(c.next.missing)} more to ${c.next.name}`, 72, 510);
+  }
+  const bl = badgeLine(c.badges ?? []);
+  if (bl) {
+    x.fillStyle = "#f2c86b";
+    x.font = "600 28px ui-monospace,Consolas,monospace";
+    x.fillText(bl.toUpperCase(), 72, c.next ? 566 : 470);
   }
   x.fillStyle = "#6fe7a8";
   x.font = "600 24px ui-monospace,Consolas,monospace";
@@ -103,6 +111,8 @@ export function HolderCard() {
           <div>
             <p className="font-mono text-[12px] uppercase tracking-[0.1em] text-muted">Your tier</p>
             <p className="mt-1 font-display text-5xl tracking-tight text-text">{c.tier?.name ?? "No tier yet"}</p>
+            {badgeLine(c.badges ?? []) && <p className="mt-2 font-mono text-[13px] uppercase tracking-[0.08em] text-[#f2c86b]">{badgeLine(c.badges ?? [])}</p>}
+            {c.boost && <p className="mt-1 text-[13.5px] text-text">{`${c.boost.name} limits won in the paper league, for this week.`}</p>}
             <p className="mt-3 text-[14px] text-muted">
               {c.held === null
                 ? `Balance today: ${big(c.balance)} $CORBEL. The lowest balance of the last ${c.holdDays} days sets the tier on the live site.`
@@ -137,7 +147,15 @@ export function HolderCard() {
                 const l = document.createElement("a");
                 l.href = cardImage(c);
                 l.download = "corbel-holder-card.png";
+                // in the page, or some browsers ignore the click; and say it happened (2026-11-30: looked dead)
+                document.body.appendChild(l);
                 l.click();
+                l.remove();
+                const b = document.activeElement as HTMLButtonElement | null;
+                if (b) {
+                  b.textContent = "Saved: corbel-holder-card.png";
+                  setTimeout(() => (b.textContent = "Save the card for X"), 2500);
+                }
               }}
               className="rounded-xl border border-[#2a2a2a] px-4 py-2.5 text-center text-[14px] font-semibold text-text hover:border-leaf"
             >

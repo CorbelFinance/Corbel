@@ -8,6 +8,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { cx } from "@corbel/ui";
 import { Instrument, Led, Verdict, short } from "./kit";
+import { NetName } from "./NetNotice";
+import { CreatorEarned } from "./CreatorFees";
 
 type T = { token: string; symbol: string | null; name: string | null; pad: string | null; block: number; pools: number; state: "trading" | "drained" | "curve" | "unknown" };
 type D = { address: string; head?: number | null; at?: number; bulk: boolean; total: number; trading: number; drained: number; curve: number; unknown: number; tokens: T[]; error?: string };
@@ -19,6 +21,7 @@ export function CreatorDossier() {
   const [d, setD] = useState<D | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [who, setWho] = useState<string | null>(null);
 
   async function run(a: string) {
     if (!/^0x[0-9a-fA-F]{40}$/.test(a)) return setErr("Paste a wallet address: 0x and 40 characters.");
@@ -29,6 +32,7 @@ export function CreatorDossier() {
       const j = (await r.json()) as D;
       if (!r.ok || j.error) return setErr(j.error ?? "No answer.");
       setD(j);
+      setWho(a);
       history.replaceState(null, "", `?address=${a}`);
     } catch {
       setErr("No answer. Try again.");
@@ -45,7 +49,7 @@ export function CreatorDossier() {
   const rate = d && known ? Math.round((d.drained / known) * 100) : null;
   return (
     <div className="space-y-4">
-      <Instrument code="C-31" title="Creator dossier" busy={busy} status={<Led tone={d ? "on" : "off"} label={d ? `${d.total} tokens found` : "Paste a wallet"} />} foot={<span>From Corbel&apos;s index of every pool and launchpad launch on Robinhood Chain{d?.head ? `, up to block ${d.head.toLocaleString("en-US")}` : ""}{d?.at ? `, read ${new Date(d.at).toISOString().slice(11, 16)} UTC` : ""}. A pool counts as drained when its liquidity was pulled or left as dust.</span>}>
+      <Instrument code="C-31" title="Creator dossier" busy={busy} status={<Led tone={d ? "on" : "off"} label={d ? `${d.total} tokens found` : "Paste a wallet"} />} foot={<span>From Corbel&apos;s index of every pool and launchpad launch on <NetName />{d?.head ? `, up to block ${d.head.toLocaleString("en-US")}` : ""}{d?.at ? `, read ${new Date(d.at).toISOString().slice(11, 16)} UTC` : ""}. A pool counts as drained when its liquidity was pulled or left as dust.</span>}>
         <form
           className="flex flex-col gap-px bg-line sm:flex-row"
           onSubmit={(e) => {
@@ -116,6 +120,8 @@ export function CreatorDossier() {
           </div>
         </section>
       )}
+      {/* roadmap "What a creator earned": the fees this wallet was credited as a creator, claimed, and waiting now */}
+      {d && who && <CreatorEarned wallet={who} />}
     </div>
   );
 }

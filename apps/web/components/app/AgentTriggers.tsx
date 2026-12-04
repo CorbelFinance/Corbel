@@ -39,7 +39,7 @@ export function AgentTriggers({ book }: { book: Book }) {
       const rows = await Promise.all(
         positions.map(async (pos): Promise<Live> => {
           const [check, value] = await Promise.all([
-            fetch(`/api/token?q=${pos.token}`).then((r) => r.json() as Promise<Check>).catch(() => null),
+            fetch(`/api/token?q=${pos.token}&auto=1`).then((r) => r.json() as Promise<Check>).catch(() => null),
             fetch(`/api/quote?from=${pos.token}&to=${USDG}&amount=${dec(pos.amount, pos.decimals)}`)
               .then((r) => r.json() as Promise<{ routes?: { amountOut: string | null }[]; best?: number | null }>)
               .then((j) => (j.best != null && j.routes?.[j.best]?.amountOut ? Number(j.routes[j.best]!.amountOut) / 1e6 : null))

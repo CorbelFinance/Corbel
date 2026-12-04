@@ -16,6 +16,7 @@ export const robinhood = defineChain({
 });
 
 let cached: { url: string; client: PublicClient } | null = null;
+const HEAD_LAG = 50n;
 
 /** Chain reads are off by default; the runtime turns them on with CHAIN_READS=1. */
 export const chainReadsOn = () => process.env.CHAIN_READS === "1";
@@ -23,7 +24,17 @@ export const chainReadsOn = () => process.env.CHAIN_READS === "1";
 export function getClient(url: string | undefined): PublicClient | null {
   if (!url || !chainReadsOn()) return null;
   if (cached?.url === url) return cached.client;
-  const client = createPublicClient({ chain: robinhood, transport: http(url, { timeout: 30_000, retryCount: 3, retryDelay: 500, fetchFn: limitedFetch, batch: { batchSize: 8, wait: 10 } }) });
+  const base = createPublicClient({ chain: robinhood, transport: http(url, { timeout: 30_000, retryCount: 3, retryDelay: 500, fetchFn: limitedFetch, batch: { batchSize: 8, wait: 10 } }) });
+  // The node is several backends that run a little apart: a log range that reaches the head of the one that answered
+  // eth_blockNumber is refused by a slower one as invalid ("block range extends beyond current head block"), and
+  // every busy token's newest window failed that way (3 Dec 2026). The head given out is 50 blocks (about 5 s) back,
+  // so every range built on it is one all backends already have.
+  const client = base.extend((c) => ({
+    getBlockNumber: async (args?: Parameters<typeof c.getBlockNumber>[0]) => {
+      const n = await c.getBlockNumber(args);
+      return n > HEAD_LAG ? n - HEAD_LAG : n;
+    },
+  })) as unknown as PublicClient;
   cached = { url, client };
   return client;
 }
@@ -70,6 +81,8 @@ export const TokenRead = z.object({
   totalSupply: z.bigint().nullable(),
   /** null = no owner() function; zero address = renounced */
   owner: z.string().nullable(),
+  /** a call failed for a reason other than the contract itself (rate limit, timeout, node error): nulls above are unknowns */
+  readFailed: z.boolean().optional(),
 });
 export type TokenRead = z.infer<typeof TokenRead>;
 
@@ -85,13 +98,23 @@ export async function readToken(client: PublicClient, address: Address): Promise
   if (!(await assertChain(client))) return null;
   const code = await client.getCode({ address });
   const hasCode = !!code && code !== "0x";
+  // A contract without the function reverts or returns nothing; a busy node answers 429, times out or errors. Only the
+  // first means "not there": the second is retried once and then reported as a failed read, never as a missing function
+  // (a rate-limited symbol() once made a real token read as "Not a token contract").
+  let readFailed = false;
+  const notThere = (e: unknown) => /revert|returned no data|ContractFunctionZeroData|ContractFunctionRevert|execution reverted|invalid opcode|out of gas|could not decode|is not a contract/i.test(`${(e as Error)?.name ?? ""} ${(e as Error)?.message ?? ""} ${String((e as { cause?: unknown })?.cause ?? "")}`);
   const call = async <T>(fn: (typeof ERC20)[number]["name"]): Promise<T | null> => {
     if (!hasCode) return null;
-    try {
-      return (await client.readContract({ address, abi: ERC20, functionName: fn })) as T;
-    } catch {
-      return null;
+    for (let i = 0; i < 2; i++) {
+      try {
+        return (await client.readContract({ address, abi: ERC20, functionName: fn })) as T;
+      } catch (e) {
+        if (notThere(e)) return null;
+        if (i === 1) readFailed = true;
+        else await new Promise((ok) => setTimeout(ok, 1500));
+      }
     }
+    return null;
   };
   const [name, symbol, decimals, totalSupply, owner] = await Promise.all([
     call<string>("name"),
@@ -100,5 +123,5 @@ export async function readToken(client: PublicClient, address: Address): Promise
     call<bigint>("totalSupply"),
     call<string>("owner"),
   ]);
-  return TokenRead.parse({ address, hasCode, name: cleanText(name), symbol: cleanText(symbol, 32), decimals: decimals === null ? null : Number(decimals), totalSupply, owner });
+  return TokenRead.parse({ address, hasCode, name: cleanText(name), symbol: cleanText(symbol, 32), decimals: decimals === null ? null : Number(decimals), totalSupply, owner, readFailed });
 }

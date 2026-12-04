@@ -139,6 +139,29 @@ export function v4Ladder(L: number, sqrtX96: number, tokenIs0: boolean, tokenDec
 }
 
 const EXTSLOAD = [{ type: "function", name: "extsload", stateMutability: "view", inputs: [{ type: "bytes32" }], outputs: [{ type: "bytes32" }] }] as const;
+const EXTSLOAD_MANY = [{ type: "function", name: "extsload", stateMutability: "view", inputs: [{ type: "bytes32[]" }], outputs: [{ type: "bytes32[]" }] }] as const;
+
+/** v4State for many pools in one call per 40 pools (two slots each); a refused batch is read pool by pool. */
+export async function v4States(client: PublicClient, ids: Hex[]): Promise<({ sqrt: bigint; liquidity: bigint } | null)[]> {
+  const out: ({ sqrt: bigint; liquidity: bigint } | null)[] = [];
+  for (let i = 0; i < ids.length; i += 40) {
+    const part = ids.slice(i, i + 40);
+    const slots = part.flatMap((id) => {
+      const base = BigInt(keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }], [id, 6n])));
+      return [toHex(base, { size: 32 }), toHex(base + 3n, { size: 32 })];
+    });
+    const words = (await client.readContract({ address: RH.V4_POOL_MANAGER as Address, abi: EXTSLOAD_MANY, functionName: "extsload", args: [slots] }).catch(() => null)) as readonly Hex[] | null;
+    if (!words || words.length !== slots.length) {
+      out.push(...(await Promise.all(part.map((id) => v4State(client, id).catch(() => null)))));
+      continue;
+    }
+    for (let j = 0; j < part.length; j++) {
+      const sqrt = BigInt(words[2 * j]!) & ((1n << 160n) - 1n), liquidity = BigInt(words[2 * j + 1]!) & ((1n << 128n) - 1n);
+      out.push(sqrt > 0n && liquidity > 0n ? { sqrt, liquidity } : null);
+    }
+  }
+  return out;
+}
 /** slot0 and the in-range liquidity of a v4 pool (Pool.State at keccak(id, 6): slot0 at +0, liquidity at +3). */
 export async function v4State(client: PublicClient, id: Hex): Promise<{ sqrt: bigint; liquidity: bigint } | null> {
   const base = BigInt(keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }], [id, 6n])));
@@ -149,7 +172,18 @@ export async function v4State(client: PublicClient, id: Hex): Promise<{ sqrt: bi
   return sqrt > 0n && liquidity > 0n ? { sqrt, liquidity } : null;
 }
 
-export async function ethUsd(client: PublicClient): Promise<number> {
+// one read per 30 s: the depth ranking asked for it once per token, twice per wallet price
+let ethUsdAt: { at: number; p: Promise<number> } | null = null;
+export function ethUsd(client: PublicClient): Promise<number> {
+  if (ethUsdAt && Date.now() - ethUsdAt.at < 30_000) return ethUsdAt.p;
+  const p = ethUsdRead(client);
+  ethUsdAt = { at: Date.now(), p };
+  p.catch(() => {
+    if (ethUsdAt?.p === p) ethUsdAt = null;
+  });
+  return p;
+}
+async function ethUsdRead(client: PublicClient): Promise<number> {
   const [r0, r1] = (await client.readContract({ address: WETH_USDG_PAIR, abi: PAIR, functionName: "getReserves" })) as readonly [bigint, bigint, number];
   const t0 = ((await client.readContract({ address: WETH_USDG_PAIR, abi: PAIR, functionName: "token0" })) as string).toLowerCase();
   const [weth, usdg] = t0 === RH.WETH ? [r0, r1] : [r1, r0];
@@ -172,10 +206,11 @@ export async function rankV4ByDepth<T extends { id: string; key: { currency0: st
   const usd = await ethUsd(client).catch(() => 0);
   const list = pools.slice(0, cap);
   const out: { pool: T; usd: number }[] = [];
-  for (let i = 0; i < list.length; i += 25) {
+  const states = await v4States(client, list.map((p) => p.id as Hex));
+  {
     const part = await Promise.all(
-      list.slice(i, i + 25).map(async (p) => {
-        const st = await v4State(client, p.id as Hex).catch(() => null);
+      list.map(async (p, k) => {
+        const st = states[k] ?? null;
         if (!st) return { pool: p, usd: -1 };
         const s = Number(st.sqrt) / 2 ** 96, L = Number(st.liquidity);
         const baseIs0 = p.key.currency1.toLowerCase() === lower;

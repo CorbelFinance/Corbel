@@ -22,11 +22,19 @@ export const isStock = (name: string | null) => !!name && (name.includes("Robinh
 
 export function linesOf(p: Raw): { lines: Line[]; total: number } {
   const k = p.usdgPerEth ?? 0;
-  const base: Line[] = [
-    { token: ETH, symbol: "ETH", name: "Ether", amount: dec(p.eth, 18), usd: dec(p.eth, 18) * k, kind: "base" },
-    { token: WETH, symbol: "WETH", name: "Wrapped Ether", amount: dec(p.weth, 18), usd: dec(p.weth, 18) * k, kind: "base" },
-    { token: USDG, symbol: "USDG", name: "Global Dollar", amount: dec(p.usdg, 6), usd: dec(p.usdg, 6), kind: "base" },
-  ];
+  // an Elysium portfolio carries HYPE, WHYPE and USDC in the same three fields
+  const ely = (p as { chain?: string }).chain === "elysium";
+  const base: Line[] = ely
+    ? [
+        { token: ETH, symbol: "HYPE", name: "HYPE", amount: dec(p.eth, 18), usd: dec(p.eth, 18) * k, kind: "base" },
+        { token: "0xba876237b0f021a6c6d852d6c26e107997cc5e81", symbol: "WHYPE", name: "Wrapped HYPE", amount: dec(p.weth, 18), usd: dec(p.weth, 18) * k, kind: "base" },
+        { token: "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65", symbol: "USDC", name: "USDC", amount: dec(p.usdg, 6), usd: dec(p.usdg, 6), kind: "base" },
+      ]
+    : [
+        { token: ETH, symbol: "ETH", name: "Ether", amount: dec(p.eth, 18), usd: dec(p.eth, 18) * k, kind: "base" },
+        { token: WETH, symbol: "WETH", name: "Wrapped Ether", amount: dec(p.weth, 18), usd: dec(p.weth, 18) * k, kind: "base" },
+        { token: USDG, symbol: "USDG", name: "Global Dollar", amount: dec(p.usdg, 6), usd: dec(p.usdg, 6), kind: "base" },
+      ];
   const held: Line[] = p.holdings.map((h) => ({ token: h.token, symbol: h.symbol ?? "?", name: h.name ?? "", amount: dec(h.raw, h.decimals), usd: (h.ethSpot ?? 0) * k, kind: isStock(h.name) ? "stock" : "token" }));
   const lines = [...base, ...held].filter((l) => l.amount > 0);
   lines.sort((a, b) => b.usd - a.usd);

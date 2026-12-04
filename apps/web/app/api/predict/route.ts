@@ -54,6 +54,7 @@ const ERC20 = [
 const cache = new Map<string, { at: number; body: unknown }>();
 const meta = new Map<string, { symbol: string; decimals: number }>();
 const TTL = 15_000;
+let refreshing = false;
 const s = (v: bigint) => v.toString();
 
 async function tokenMeta(client: NonNullable<ReturnType<typeof getClient>>, a: `0x${string}`) {
@@ -127,6 +128,17 @@ export async function GET(req: Request) {
     const key = who?.toLowerCase() ?? "-";
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < TTL) return Response.json(hit.body);
+    // the shared view (no wallet) answers from the last reading for up to 10 minutes while the next one runs behind it
+    if (hit && !who && Date.now() - hit.at < 10 * 60_000) {
+      if (!refreshing) {
+        refreshing = true;
+        void read(null)
+          .then((r) => r.status === 200 && cache.set(key, { at: Date.now(), body: r.body }))
+          .catch(() => null)
+          .finally(() => (refreshing = false));
+      }
+      return Response.json(hit.body);
+    }
     const r = await asVisitor(() => read(who));
     if (r.status === 200) {
       if (cache.size > 300) cache.delete(cache.keys().next().value!);

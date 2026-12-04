@@ -1,11 +1,13 @@
 "use client";
 
+import { useNet } from "./useNet";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { cx } from "@corbel/ui";
 import { Idle, Instrument, Led, Meter, Verdict, short } from "./kit";
 import { DRAIN_RULE, launchpadName, launchpadOf, launchpadTone } from "@corbel/config";
 import { PadBoard } from "./PadBoard";
+import { PadCompare } from "./PadCompare";
 
 type Stats = {
   head: number;
@@ -124,6 +126,7 @@ function Bars({ rows, total, caption }: { rows: { label: string; n: number; note
 }
 
 export function LaunchAnalytics() {
+  const chainNet = useNet();
   const [s, setS] = useState<Stats | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -163,7 +166,7 @@ export function LaunchAnalytics() {
   return (
     <div className="space-y-6">
       <Verdict
-        kicker="Launches · this week on Robinhood Chain"
+        kicker={`Launches · this week on ${chainNet === "elysium" ? "Elysium" : "Robinhood Chain"}`}
         tone="bad"
         value={pct(s.liveness.v2Dead, s.liveness.v2Known)}
         valueLabel="of new V2 pairs that had liquidity are already drained"
@@ -180,6 +183,8 @@ export function LaunchAnalytics() {
         {`${s.liveness.v2Dead.toLocaleString("en")} of ${s.liveness.v2Known.toLocaleString("en")} new V2 pairs that had liquidity are already drained. ${(s.liveness.empty ?? 0).toLocaleString("en")} of ${s.pools.toLocaleString("en")} new pools never got any liquidity, and ${pct(serialPools, s.pools)} of all new pools come from wallets that launched more than twenty.`}
       </Verdict>
       <p className="text-[13px] leading-relaxed text-muted">{`Method (v${DRAIN_RULE.version}, since ${DRAIN_RULE.since}): ${DRAIN_RULE.text} ${DRAIN_RULE.before}`}</p>
+      {/* launchpads compared (roadmap): survival and sniper figures per launchpad */}
+      <PadCompare />
       <Instrument
         code="L-01"
         title="Pools created, hour by hour"

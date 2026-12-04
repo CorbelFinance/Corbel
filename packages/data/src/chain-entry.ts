@@ -4,6 +4,7 @@ export * from "./trust/report.ts";
 export * from "./trust/addresses.ts";
 export * from "./trust/pools.ts";
 export * from "./trust/sim.ts";
+export { TRUST_SIM_ABI, TRUST_SIM_RUNTIME } from "./trustSimBytecode.ts";
 export * from "./trust/contract.ts";
 export * from "./redact.ts";
 export * from "./wallet.ts";

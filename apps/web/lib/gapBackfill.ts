@@ -96,7 +96,7 @@ export type Rebuilt = { week: string; symbol: string; token: string; close: numb
  * One token's past weekends. `bars` are its daily bars; `skip` the weeks already in the table. Returns the rows to
  * store; a weekend the pair did not trade through is left out.
  */
-export async function rebuildToken(c: PublicClient, s: { address: string; symbol: string; decimals: number | null }, bars: Bar[], skip: Set<string>, before: number, head: bigint): Promise<Rebuilt[]> {
+export async function rebuildToken(c: PublicClient, s: { address: string; symbol: string; decimals: number | null; mult?: number }, bars: Bar[], skip: Set<string>, before: number, head: bigint): Promise<Rebuilt[]> {
   const pairs = await findV2(c, s.address as Address);
   if (!pairs.length) return [];
   // the deepest pair now: the one the live sweep reads too
@@ -117,7 +117,7 @@ export async function rebuildToken(c: PublicClient, s: { address: string; symbol
     if (!(rt > 0 && rb > 0)) continue;
     const k = best.base === "USDG" ? 1 : await ethUsdAt(c, sync.block);
     if (!k) continue;
-    const chain = (rb / rt) * k;
+    const chain = ((rb / rt) * k) / (s.mult ?? 1);
     out.push({ week: w.week, symbol: s.symbol, token: s.address.toLowerCase(), close: w.close, chain, chainAt: syncAt, open: w.open, ...judge(w.close, chain, w.open) });
   }
   return out;

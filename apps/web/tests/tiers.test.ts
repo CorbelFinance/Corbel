@@ -22,8 +22,8 @@ describe("holder ladder", () => {
     expect(aiTier(100_000)?.id).toBe("light");
     expect(aiTier(2_500_000)?.id).toBe("full");
     expect(markupFor(null)).toBe(CREDITS_MARKUP);
-    expect(markupFor(aiTier(1_000_000))).toBe(0.075);
-    expect(markupFor(aiTier(2_500_000))).toBe(0.035);
-    expect(markupFor(aiTier(10_000_000))).toBe(0);
+    expect(markupFor(aiTier(1_000_000))).toBe(0.11); // the 2026-12-01 ladder: 15% without a tier, 13 / 11 / 9 / 7
+    expect(markupFor(aiTier(2_500_000))).toBe(0.09);
+    expect(markupFor(aiTier(10_000_000))).toBe(0.07);
   });
 });

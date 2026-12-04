@@ -236,7 +236,8 @@ export function Candles({ bars, mode, unit, height = 420, markers = [], drawKey,
     return () => clearInterval(id);
   }, [tz]);
   const n = bars.length;
-  const fit = span === 120 ? Math.min(6000, Math.max(24, n + 4)) : span;
+  // the default view is the newest ~140 candles; the wheel zooms out to the rest of the history
+  const fit = span === 120 ? Math.min(140, Math.max(24, n + 4)) : span;
   const sp = Math.max(8, Math.min(fit, (n || 15) + 400));
   // back < 0 leaves empty space on the right; back up to n − 10 lets the oldest candles slide in from the left
   const bk = Math.max(-sp * 0.9, Math.min(back, Math.max(0, n - 3)));
@@ -351,6 +352,8 @@ export function Candles({ bars, mode, unit, height = 420, markers = [], drawKey,
       const up = b.c >= b.o;
       const col = up ? leaf : flesh;
       if (mode === "candles") {
+        // nothing traded in this interval: leave it empty (a flat dash per empty interval read as noise)
+        if (!b.v && b.h === b.l) return;
         g.fillStyle = col;
         const px = 1 / dpr;
         g.fillRect(Math.round(cx * dpr) / dpr - px / 2, y(b.h), Math.max(px, 1 / dpr), Math.max(px, y(b.l) - y(b.h)));
@@ -360,14 +363,27 @@ export function Candles({ bars, mode, unit, height = 420, markers = [], drawKey,
       }
     });
     if (mode === "line") {
-      g.strokeStyle = leaf;
-      g.lineWidth = 1.5;
+      // a line chart is the closes joined; the area under it shows the move at a glance, in the colour of the
+      // visible period's direction
+      const first = view.find((b) => b.v) ?? view[0]!;
+      const rose = view[view.length - 1]!.c >= first.c;
+      const col = rose ? leaf : flesh;
+      const xs = view.map((_, i) => x0 + i * step + step / 2);
+      const grad = g.createLinearGradient(0, 8, 0, 8 + plotH);
+      grad.addColorStop(0, rose ? "rgba(111,231,168,0.28)" : "rgba(255,69,96,0.28)");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
       g.beginPath();
-      view.forEach((b, i) => {
-        const cx = x0 + i * step + step / 2;
-        if (i) g.lineTo(cx, y(b.c));
-        else g.moveTo(cx, y(b.c));
-      });
+      view.forEach((b, i) => (i ? g.lineTo(xs[i]!, y(b.c)) : g.moveTo(xs[i]!, y(b.c))));
+      g.lineTo(xs[xs.length - 1]!, 8 + plotH);
+      g.lineTo(xs[0]!, 8 + plotH);
+      g.closePath();
+      g.fillStyle = grad;
+      g.fill();
+      g.strokeStyle = col;
+      g.lineWidth = 2;
+      g.lineJoin = "round";
+      g.beginPath();
+      view.forEach((b, i) => (i ? g.lineTo(xs[i]!, y(b.c)) : g.moveTo(xs[i]!, y(b.c))));
       g.stroke();
     }
     g.restore();
@@ -388,14 +404,16 @@ export function Candles({ bars, mode, unit, height = 420, markers = [], drawKey,
     // time axis
     g.fillStyle = muted;
     const every = Math.max(1, Math.round(view.length / 7));
-    let lastDay = -1;
+    let lastDay = -1, lastX = -1e9;
+    const GAP = 52; // px between two labels, so none ever overlaps the next
     view.forEach((b, i) => {
       const p = parts(b.t, tz);
       const newDay = p.day !== lastDay && lastDay !== -1;
       lastDay = p.day;
       if (i % every && !newDay) return;
       const x = x0 + i * step;
-      if (x < 0 || x > plotW - 24) return;
+      if (x < 0 || x > plotW - 24 || x - lastX < GAP) return;
+      lastX = x;
       if (newDay) {
         g.fillStyle = text;
         g.fillText(String(p.day), x, height - 8);
@@ -708,7 +726,7 @@ export function Candles({ bars, mode, unit, height = 420, markers = [], drawKey,
           )}
         </span>
         {(Math.abs(back - RIGHT) > 0.5 || span !== 120) && (
-          <button type="button" onClick={() => (setBack(RIGHT), setSpan(120))} title="Back to the whole history (or double-click the chart)" className="rounded-md border border-line bg-[#0e0e0e]/90 px-2 py-0.5 font-mono text-[12px] text-text hover:border-ui/60">
+          <button type="button" onClick={() => (setBack(RIGHT), setSpan(120))} title="Back to the newest candles (or double-click the chart)" className="rounded-md border border-line bg-[#0e0e0e]/90 px-2 py-0.5 font-mono text-[12px] text-text hover:border-ui/60">
             {"Now →"}
           </button>
         )}

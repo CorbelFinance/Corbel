@@ -1,8 +1,10 @@
 "use client";
 
+import { useUnits } from "./useNet";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { cx } from "@corbel/ui";
+import { WALLET_PRICE_RULE } from "@corbel/config";
 import { Idle, Instrument, Led, Meter, Readout, fmtNum, short } from "./kit";
 import { LinkPanel, useLinked } from "./wallet";
 import { loadPortfolio } from "./walletData";
@@ -21,7 +23,17 @@ type P = {
   launches: { launches: number; dead: number; checked: number } | null;
 };
 type Exit = { state: "busy" } | { state: "done"; eth: number | null; reason: string | null } | { state: "error"; msg: string };
-type Verdict = { state: "busy" } | { state: "done"; fail: number; warn: number; unknown: number } | { state: "error" };
+type Verdict = { state: "busy" } | { state: "done"; fail: number; warn: number; unknown: number; was?: string | null } | { state: "error" };
+/** Your tokens, checked again (roadmap): the last result per token, kept in this browser, so a change is marked. */
+const SEEN_KEY = "corbel.portfolio.checks";
+const seenRead = (): Record<string, string> => {
+  try {
+    return JSON.parse(localStorage.getItem(SEEN_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    return {};
+  }
+};
+const sumUp = (f: number, w: number, u: number) => (f ? `${f} fail` : w ? `${w} caution` : u ? `${u} unknown` : "clean");
 
 const REAL: Record<string, string> = { USDG: "0x5fc5360d0400a0fd4f2af552add042d716f1d168", WETH: "0x0bd7d308f8e1639fab988df18a8011f41eacad73", ETH: "" };
 const BLOCK_S = 1 / 9.5; // measured on 4663 (2026-11-18): ~9.5 blocks per second
@@ -41,6 +53,7 @@ function impostor(h: Holding) {
 }
 
 export function Portfolio() {
+  const U = useUnits();
   const { linked: mine } = useLinked();
   // ?address=0x… views any address (from Radar, Analytics) without touching the linked one
   const [viewing, setViewing] = useState<string | null>(null);
@@ -93,18 +106,56 @@ export function Portfolio() {
     }
   }
 
-  async function check(h: Holding) {
+  async function check(h: Holding, auto = false) {
     setVerdicts((x) => ({ ...x, [h.token]: { state: "busy" } }));
     try {
-      const r = await fetch(`/api/token?q=${h.token}`);
+      const r = await fetch(`/api/token?q=${h.token}${auto ? "&auto=1" : ""}`);
       const j = await r.json();
       if (!r.ok) throw new Error();
       const c = (j as { checks: { result: string }[] }).checks;
-      setVerdicts((x) => ({ ...x, [h.token]: { state: "done", fail: c.filter((k) => k.result === "fail").length, warn: c.filter((k) => k.result === "warn").length, unknown: c.filter((k) => k.result === "unknown").length } }));
+      const f = c.filter((k) => k.result === "fail").length, w = c.filter((k) => k.result === "warn").length, u = c.filter((k) => k.result === "unknown").length;
+      const now = sumUp(f, w, u);
+      const seen = seenRead();
+      const before = seen[h.token.toLowerCase()] ?? null;
+      try {
+        localStorage.setItem(SEEN_KEY, JSON.stringify({ ...seen, [h.token.toLowerCase()]: now }));
+      } catch {
+        // a convenience only
+      }
+      setVerdicts((x) => ({ ...x, [h.token]: { state: "done", fail: f, warn: w, unknown: u, was: before && before !== now ? before : null } }));
     } catch {
       setVerdicts((x) => ({ ...x, [h.token]: { state: "error" } }));
     }
   }
+
+  // checked again (roadmap): when the wallet loads, tokens you checked before are checked again on their own (not
+  // counted as checks), and a result that moved is said once, here and as a browser notification when allowed
+  const [moved, setMoved] = useState<string[] | null>(null);
+  const recheckedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!p || recheckedFor.current === p.address) return;
+    recheckedFor.current = p.address;
+    const seen = seenRead();
+    const list = p.holdings.filter((h) => h.token.toLowerCase() in seen).slice(0, 12);
+    if (!list.length) return;
+    void (async () => {
+      const changed: string[] = [];
+      for (const h of list) {
+        const before = seenRead()[h.token.toLowerCase()];
+        await check(h, true);
+        const after = seenRead()[h.token.toLowerCase()];
+        if (before && after && before !== after) changed.push(`${h.symbol ?? short(h.token)}: ${before} → ${after}`);
+      }
+      setMoved(changed);
+      if (changed.length) {
+        try {
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification("Corbel", { body: `Check results changed for ${changed.length} of your tokens` });
+        } catch {
+          // optional
+        }
+      }
+    })();
+  }, [p]);
 
   async function checkAll() {
     if (!p) return;
@@ -195,11 +246,11 @@ export function Portfolio() {
         )}
         {busy && !p && !err && <p className="border-b border-line px-4 py-3 text-sm text-muted">Reading this address from the chain: balances and every token it received. A full scan takes about half a minute.</p>}
         <div className="grid grid-cols-2 gap-px bg-line lg:grid-cols-5">
-          <Readout className="col-span-2 lg:col-span-1" label="Total, spot" value={p ? `${fmtNum(total)} ETH` : "—"} sub={p?.usdgPerEth ? `≈ ${fmtNum(total * p.usdgPerEth, 2)} USDG` : "—"} dim={!p} />
-          <Readout label="ETH" value={p ? fmtNum(eth) : "—"} dim={!p || eth === 0} />
-          <Readout label="WETH" value={p ? fmtNum(weth) : "—"} dim={!p || weth === 0} />
-          <Readout label="USDG" value={p ? fmtNum(usdg, 2) : "—"} dim={!p || usdg === 0} />
-          <Readout label="Other tokens" value={p ? p.holdings.length : "—"} sub={p ? `${fmtNum(tokensEth)} ETH spot` : "—"} dim={!p} />
+          <Readout className="col-span-2 lg:col-span-1" label="Total, spot" value={p ? `${fmtNum(total)} ${U.native}` : "—"} sub={p?.usdgPerEth ? `≈ ${fmtNum(total * p.usdgPerEth, 2)} ${U.usd}` : "—"} dim={!p} />
+          <Readout label={U.native} value={p ? fmtNum(eth) : "—"} dim={!p || eth === 0} />
+          <Readout label={U.wrapped} value={p ? fmtNum(weth) : "—"} dim={!p || weth === 0} />
+          <Readout label={U.usd} value={p ? fmtNum(usdg, 2) : "—"} dim={!p || usdg === 0} />
+          <Readout label="Other tokens" value={p ? p.holdings.length : "—"} sub={p ? `${fmtNum(tokensEth)} ${U.native} spot` : "—"} dim={!p} />
         </div>
       </Instrument>
 
@@ -210,9 +261,16 @@ export function Portfolio() {
         status={
           p &&
           p.holdings.length > 0 && (
+            <>
+            {moved && (
+              <span className={cx("mr-2 text-[12px]", moved.length ? "text-[#e3b341]" : "text-muted")} title={moved.join(" · ")}>
+                {moved.length ? `${moved.length} changed since your last check` : "checked again · no change"}
+              </span>
+            )}
             <button type="button" onClick={() => void checkAll()} disabled={!!scanAll} className="ibtn-ghost">
               {scanAll ? `Checking ${scanAll.done}/${scanAll.total}` : "Check all"}
             </button>
+            </>
           )
         }
         foot={
@@ -221,7 +279,7 @@ export function Portfolio() {
               <span>
                 {p.scanned.index ? `${p.scanned.index.toLocaleString("en")} indexed tokens asked · ` : "Partial: the index read failed, only recent tokens are listed · "}{p.scanned.unread ? `${p.scanned.unread} balances not read · ` : ""}Scanned {days.toFixed(1)} days · blocks {Number(p.scanned.from).toLocaleString("en")}–{Number(p.scanned.to).toLocaleString("en")} · {(p.ms / 1000).toFixed(1)} s
               </span>
-              <span>Spot is not a sell price. Use exit.</span>
+              <span>{`Spot is not a sell price. Use exit. Method v${WALLET_PRICE_RULE.version} since ${WALLET_PRICE_RULE.since}: ${WALLET_PRICE_RULE.text} ${WALLET_PRICE_RULE.before}`}</span>
             </>
           )
         }
@@ -261,7 +319,7 @@ export function Portfolio() {
                       </th>
                       <td className="px-4 py-3 text-xs tabular-nums text-text">{fmtNum(n(h.raw, h.decimals))}</td>
                       <td className="px-4 py-3">
-                        <span className={cx("text-xs tabular-nums", h.ethSpot === null ? "text-muted" : "text-text")}>{h.ethSpot === null ? "no pool" : `${fmtNum(h.ethSpot)} ETH`}</span>
+                        <span className={cx("text-xs tabular-nums", h.ethSpot === null ? "text-muted" : "text-text")}>{h.ethSpot === null ? "no pool" : `${fmtNum(h.ethSpot)} ${U.native}`}</span>
                         {h.priceSource && <span className="block font-mono text-[12px] text-muted">{h.priceSource}</span>}
                       </td>
                       <td className="w-36 px-4 py-3">
@@ -282,7 +340,7 @@ export function Portfolio() {
                             </span>
                           ) : (
                             <span>
-                              <span className="text-text">{fmtNum(ex.eth)} ETH</span>
+                              <span className="text-text">{fmtNum(ex.eth)} {U.native}</span>
                               {h.ethSpot ? <span className={cx("block text-[12px]", ex.eth / h.ethSpot < 0.5 ? "text-flesh" : "text-muted")}>{((ex.eth / h.ethSpot) * 100).toFixed(1)}% of spot</span> : null}
                             </span>
                           ))}
@@ -298,6 +356,7 @@ export function Portfolio() {
                         {vd?.state === "done" && (
                           <Link href={`/app/trust/check?q=${h.token}`} className="hover:underline">
                             {vd.fail ? <span className="text-flesh">✕ {vd.fail} fail</span> : vd.warn ? <span className="text-text">▲ {vd.warn} caution</span> : vd.unknown ? <span className="text-muted">? {vd.unknown} unknown</span> : <span className="text-leaf">✓ clean</span>}
+                            {vd.was && <span className="ml-1.5 rounded border border-[#e3b341]/50 px-1 text-[11px] text-[#e3b341]" title="The result is not the same as your last check of this token">{`changed · was ${vd.was}`}</span>}
                             <span className="text-muted"> →</span>
                           </Link>
                         )}

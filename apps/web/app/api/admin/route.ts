@@ -8,7 +8,7 @@ import { allLimits, limit, setLimit } from "@/lib/limits";
 import { report } from "@/lib/stats";
 import { sameOrigin } from "@/lib/auth";
 import { listSignups } from "@/lib/signups";
-import { audit } from "@/lib/points";
+import { audit, review } from "@/lib/points";
 import { listMessages, setDone } from "@/lib/support";
 
 export const dynamic = "force-dynamic";
@@ -73,6 +73,7 @@ export async function GET(req: Request) {
         stats: report(14),
         signups: listSignups(5000),
         rewards: audit(),
+        review: review(),
         support: listMessages(),
         limits: allLimits(),
         earn: earn.map((r) => ({ pair: r.pair, symbol: r.symbol, liquidity: r.liquidity, days: covered(r.pair) })),

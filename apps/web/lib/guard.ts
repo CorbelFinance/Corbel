@@ -30,7 +30,7 @@ const box = G.__corbelGuard;
 const RULES: Record<string, { perMin: number; burst: number; concurrent: number }> = {
   token: { perMin: 20, burst: 6, concurrent: 6 },
   mandate: { perMin: 12, burst: 4, concurrent: 4 },
-  quote: { perMin: 30, burst: 8, concurrent: 6 },
+  quote: { perMin: 40, burst: 14, concurrent: 6 },
   portfolio: { perMin: 6, burst: 3, concurrent: 3 },
   wallet: { perMin: 30, burst: 8, concurrent: 8 },
   radar: { perMin: 240, burst: 60, concurrent: 40 },
@@ -64,11 +64,34 @@ function sweep(now: number) {
 }
 
 /**
+ * The server's own reads (the analyst, the agent's crash tests, warm-ups) call routes in-process. They carry a token
+ * that exists only in this process's memory, so they are never counted as a visitor and never refused as "busy";
+ * nothing from outside can carry it.
+ */
+const INTERNAL = ((globalThis as unknown as { __corbelInternal?: string }).__corbelInternal ??= randomBytes(24).toString("hex"));
+export const isInternal = (req: Request) => req.headers.get("x-corbel-internal") === INTERNAL;
+/** A request to one of the site's own routes, made in-process by the server itself. */
+/**
+ * The RPC queue position for a request: a visitor goes ahead (2); the server's own in-process call keeps the priority
+ * of whoever made it (a paid x402 call or an agent's Guard check stays a visitor); a warm-up that came over HTTP, with
+ * nobody behind it, waits behind visitors (0).
+ */
+export async function asRequester<T>(req: Request, fn: () => Promise<T>): Promise<T> {
+  const { asBackground, asVisitor, rpcPriority } = await import("@corbel/data/chain");
+  if (!isInternal(req)) return asVisitor(fn);
+  return rpcPriority.getStore() !== undefined ? fn() : asBackground(fn);
+}
+/** Headers that mark a request to the site's own address as the server's own (for warm-ups over HTTP). */
+export const internalHeaders = () => ({ "x-corbel-internal": INTERNAL });
+export const internalRequest = (path: string) => new Request(`http://127.0.0.1${path}`, { headers: { "x-corbel-internal": INTERNAL } });
+
+/**
  * The same limits, but a full route makes the caller wait for a free slot (up to `waitMs`) instead of answering
  * "busy" at once: at launch many people open the same tools together, and a short queue beats an error.
  * Over its own rate a caller is still refused at once.
  */
 export async function guardWait(req: Request, route: keyof typeof RULES, waitMs = 15_000): Promise<{ blocked: Response } | { release: () => void }> {
+  if (isInternal(req)) return { release: () => undefined };
   const rule = RULES[route]!;
   const until = Date.now() + waitMs;
   // wait while the route is full, without spending the caller's rate on each look
@@ -80,7 +103,9 @@ export async function guardWait(req: Request, route: keyof typeof RULES, waitMs 
 }
 
 /** Returns a 429 response when the caller is over its limit, else a release function for the concurrency slot. */
-export function guard(req: Request, route: keyof typeof RULES): { blocked: Response } | { release: () => void } {
+/** opts.noSlot: the answer is already in memory (a cached report), so only the rate limit applies, not the slots. */
+export function guard(req: Request, route: keyof typeof RULES, opts?: { noSlot?: boolean }): { blocked: Response } | { release: () => void } {
+  if (isInternal(req)) return { release: () => undefined };
   const base = RULES[route]!;
   const now = Date.now();
   sweep(now);
@@ -102,6 +127,10 @@ export function guard(req: Request, route: keyof typeof RULES): { blocked: Respo
   if (empty) {
     const retry = Math.ceil(((1 - empty.tokens) / rule.perMin) * 60);
     return { blocked: Response.json({ error: "Too many requests. Try again in a moment." }, { status: 429, headers: { "retry-after": String(retry) } }) };
+  }
+  if (opts?.noSlot) {
+    for (const b of buckets) b.tokens -= 1;
+    return { release: () => undefined };
   }
   const running = box.running.get(route) ?? 0;
   if (running >= rule.concurrent) {

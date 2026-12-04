@@ -7,7 +7,7 @@
  * counterparty (often a router) without labels.
  */
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "@corbel/ui";
 
 type Trade = { block: number; t: number; side: "buy" | "sell"; price: number; token: number; base: number; tx: string; who: string; from?: string };
@@ -62,6 +62,11 @@ const ago = (t: number, now: number) => {
 
 export function TerminalFeed({ live, now }: { live: Live; now: number }) {
   const [filter, setFilter] = useState<Filter>("all");
+  // session stats on the tape (roadmap): a minimum size, and a pause on the space key that holds the rows still
+  const [minUsd, setMinUsd] = useState(0);
+  const [held, setHeld] = useState<Row[] | null>(null);
+  const paused = held !== null;
+  const latest = useRef<Row[]>([]);
   const k = live.base.usd || 1;
   const rows = useMemo<Row[]>(() => {
     const dev = live.dev?.address?.toLowerCase() ?? null;
@@ -107,13 +112,61 @@ export function TerminalFeed({ live, now }: { live: Live; now: number }) {
     return [...swaps, ...moves].sort((a, b) => b.t - a.t);
   }, [live, k, now]);
 
-  const shown = rows
+  useEffect(() => {
+    latest.current = rows;
+  }, [rows]);
+  // the rows at the moment of the pause stay on screen; new ones wait until it resumes
+  const toggle = () => setHeld((h) => (h ? null : latest.current));
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.code !== "Space" || (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable))) return;
+      e.preventDefault();
+      setHeld((h) => (h ? null : latest.current));
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+  const base = held ?? rows;
+  type Sw = Extract<Row, { kind: "swap" }>;
+  const sw = base.filter((r): r is Sw => r.kind === "swap" && r.usd != null);
+  const buyUsd = sw.filter((r) => r.side === "buy").reduce((a, r) => a + r.usd!, 0), allUsd = sw.reduce((a, r) => a + r.usd!, 0);
+  const top = sw.reduce<Sw | null>((m, r) => (!m || r.usd! > m.usd! ? r : m), null);
+  const shown = base
+    .filter((r) => minUsd === 0 || (r.usd ?? 0) >= minUsd)
     .filter((r) => (filter === "all" ? true : filter === "swaps" ? r.kind === "swap" : filter === "liquidity" ? r.kind !== "swap" : r.tags.includes(filter)))
     .slice(0, 200);
   const count = (f: Filter) => (f === "all" ? rows.length : f === "swaps" ? rows.filter((r) => r.kind === "swap").length : f === "liquidity" ? rows.filter((r) => r.kind !== "swap").length : rows.filter((r) => r.tags.includes(f)).length);
 
   return (
     <div>
+      <div className="grid gap-3 border-b border-line px-4 py-3 text-[12px] sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto_auto] sm:items-center">
+        <div className="min-w-0">
+          <p className="flex justify-between font-mono text-[11px] text-muted">
+            <span className="text-leaf">{allUsd ? `${Math.round((buyUsd / allUsd) * 100)}% bought` : "bought"}</span>
+            <span className="text-flesh">{allUsd ? `${Math.round(((allUsd - buyUsd) / allUsd) * 100)}% sold` : "sold"}</span>
+          </p>
+          <div className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-[#1d1d1d]">
+            <span className="h-full bg-leaf transition-[width] duration-500" style={{ width: `${allUsd ? (buyUsd / allUsd) * 100 : 50}%` }} />
+            <span className="h-full flex-1 bg-flesh/80" />
+          </div>
+        </div>
+        <p className="min-w-0 truncate font-mono text-muted">
+          {"Largest "}
+          {top ? <span className={top.side === "buy" ? "text-leaf" : "text-flesh"}>{`${top.side === "buy" ? "buy" : "sell"} ${usd(top.usd!)} · ${ago(top.t, now)} ago`}</span> : "—"}
+        </p>
+        <div role="group" aria-label="Minimum size" className="flex gap-1">
+          {[0, 100, 1000, 10000].map((m) => (
+            <button key={m} type="button" aria-pressed={minUsd === m} onClick={() => setMinUsd(m)} className={cx("rounded-md border px-2 py-0.5 font-mono text-[11.5px]", minUsd === m ? "border-leaf/60 text-text" : "border-line text-muted hover:text-text")}>
+              {m === 0 ? "any" : `≥$${m >= 1000 ? `${m / 1000}K` : m}`}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={toggle} aria-pressed={paused} title="Space pauses and resumes the tape" className={cx("flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11.5px]", paused ? "border-[#e3b341]/60 text-[#e3b341]" : "border-line text-muted hover:text-text")}>
+          {paused ? "paused" : "live"}
+          <kbd className="rounded border border-[#2a2a2a] px-1 text-[10px]">space</kbd>
+        </button>
+      </div>
       <div role="group" aria-label="Show" className="flex flex-wrap gap-1.5 border-b border-line px-4 py-2.5">
         {FILTERS.map((f) => {
           const n = count(f.id);

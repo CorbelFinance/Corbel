@@ -23,13 +23,14 @@ export function DecisionLog() {
 
   useEffect(() => {
     let alive = true;
-    const load = () =>
-      fetch("/api/mandate?log")
+    // only opening the log is a read by the visitor; the refresh every 20 s is the page's own (auto=1, no points)
+    const load = (auto = false) =>
+      fetch(auto ? "/api/mandate?log&auto=1" : "/api/mandate?log")
         .then((r) => r.json() as Promise<Log & { error?: string }>)
         .then((j) => alive && (j.error ? setErr(j.error) : (setLog(j), setErr(null))))
         .catch(() => alive && setErr("No answer. Try again."));
     void load();
-    const t = setInterval(load, 20_000);
+    const t = setInterval(() => load(true), 20_000);
     return () => {
       alive = false;
       clearInterval(t);

@@ -7,6 +7,15 @@ import { guardWait } from "@/lib/guard";
 import { padArt, padArtReady } from "@/lib/padArt";
 import { keepLogos } from "@/lib/logoKeeper";
 import { safeFetch } from "@/lib/safeFetch";
+import { netOf } from "@/lib/net";
+import { ELYSIUM, elyTokens } from "@/lib/elysium";
+
+const ZERO = "0x0000000000000000000000000000000000000000";
+/** An Elysium token's own image, as its project set it for the market read of Elysium. */
+async function elyImage(a: string): Promise<Buffer | null> {
+  const row = (await elyTokens()).rows.find((r) => r.address === a);
+  return row?.image ? fetchImage(row.image) : null;
+}
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -197,26 +206,33 @@ async function handle(req: Request) {
   const s = (u.searchParams.get("s") ?? "").toUpperCase().replace(/[^A-Z.]/g, "");
   const stock = u.searchParams.get("stock") === "1";
   if (!/^0x[0-9a-f]{40}$/.test(a)) return new Response(null, { status: 400 });
+  const ely = netOf(req) === "elysium";
+  // HYPE and WHYPE on Elysium wear the network's mark; the answer depends on the network cookie
+  if (ely && (a === ZERO || a === ELYSIUM.wrapped)) return new Response(null, { status: 302, headers: { location: "/partners/elysium.png", "cache-control": "private, max-age=300", vary: "cookie" } });
   if (!existsSync(DIR)) mkdirSync(DIR, { recursive: true });
   // base assets keep their own cache names, so an image saved earlier from another source is never served
-  const name = KNOWN[a] ? `base-${a}` : a;
+  const name = ely ? `ely-${a}` : KNOWN[a] ? `base-${a}` : a;
   const file = join(DIR, `${name}.img`), miss = join(DIR, `${name}.miss8`);
   const send = (b: Buffer) => new Response(new Uint8Array(b), { headers: { "content-type": typeOf(b) ?? "application/octet-stream", "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" } });
   if (existsSync(file)) return send(readFileSync(file));
   if (existsSync(miss) && Date.now() - statSync(miss).mtimeMs < MISS_TTL) return drawn(a);
-  let p = inflight.get(a);
-  if (!p) {
-    p = find(a, s, stock).catch(() => null);
+  // not on disk yet: the drawn mark goes out at once (kept by the browser for a minute only) while the picture is
+  // fetched behind it and saved; the next look shows the real one
+  if (!inflight.has(a)) {
+    const p = (ely ? elyImage(a) : find(a, s, stock))
+      .catch(() => null)
+      .then((b) => {
+        if (b && typeOf(b)) writeFileSync(file, b);
+        else writeFileSync(miss, "");
+        return b;
+      })
+      .catch(() => null)
+      .finally(() => inflight.delete(a));
     inflight.set(a, p);
   }
-  const b = await p;
-  inflight.delete(a);
-  if (b && typeOf(b)) {
-    writeFileSync(file, b);
-    return send(b);
-  }
-  writeFileSync(miss, "");
-  return drawn(a);
+  const quick = drawn(a);
+  quick.headers.set("cache-control", "public, max-age=60");
+  return quick;
 }
 
 /**
@@ -241,7 +257,13 @@ export async function GET(req: Request) {
   const g = await guardWait(req, "logo");
   if ("blocked" in g) return g.blocked;
   try {
-    return await handle(req);
+    const res = await handle(req);
+    // the native coin is ETH on Robinhood Chain and HYPE on Elysium: the browser keeps one per network
+    if ((new URL(req.url).searchParams.get("a") ?? "").toLowerCase() === ZERO) {
+      res.headers.set("vary", "cookie");
+      res.headers.set("cache-control", "private, max-age=300");
+    }
+    return res;
   } finally {
     g.release();
   }

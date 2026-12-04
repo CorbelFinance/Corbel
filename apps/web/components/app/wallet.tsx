@@ -274,7 +274,7 @@ export function GoogleButton({ className }: { className?: string }) {
   );
 }
 
-export function LinkPanel({ onDone, google = true }: { onDone?: () => void; google?: boolean }) {
+export function LinkPanel({ onDone, google = true, watchRow = true }: { onDone?: () => void; google?: boolean; watchRow?: boolean }) {
   const auth = useSession();
   const { link } = useLinked();
   const wallets = useWallets();
@@ -342,6 +342,7 @@ export function LinkPanel({ onDone, google = true }: { onDone?: () => void; goog
           </li>
         ))}
       </ul>
+      {watchRow && (
       <form
         className="flex gap-2 border-t border-line px-4 py-3"
         onSubmit={(e) => {
@@ -357,6 +358,7 @@ export function LinkPanel({ onDone, google = true }: { onDone?: () => void; goog
           Watch
         </button>
       </form>
+      )}
       <p className="border-t border-line px-4 py-3 text-xs text-muted">Corbel only reads your address. Signing in asks for one message, never a transaction.</p>
       {err && <p className="border-t border-line bg-flesh-deep/50 px-4 py-3 text-sm text-text">{err}</p>}
     </div>

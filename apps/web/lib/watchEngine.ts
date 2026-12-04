@@ -9,19 +9,27 @@
  * the wallet is sent anywhere; Telegram delivery, when configured, goes through lib/telegram.
  */
 import { holderOk } from "./holderGate";
-import { asBackground, buildReport, getClient, readMid, readWallet, redact } from "@corbel/data/chain";
+import { runsJobs } from "@/lib/role";
+import { asBackground, getClient, readMid, readWallet, redact } from "@corbel/data/chain";
+import { buildReport } from "@/lib/reportSlots";
 import { creatorRecord, launchCreator, launchTx, launcherHistory, poolLauncher, sameTicker, v4PoolsFor } from "@corbel/indexer";
 import { store } from "./store";
 import { walletsWatchedBy, watchedAddresses, watchedBy, watchedTokens } from "./watchlist";
 import { HELD, drainFor } from "@corbel/config";
 import { tierOf } from "./tiers";
+import { readMarket } from "@corbel/data/chain";
 
 export const SWEEP_MS = 15 * 60_000;
 const MAX_TOKENS = 40;
 const EVENTS_KEPT = 2000;
 const RANK: Record<string, number> = { pass: 0, unknown: 1, warn: 1, fail: 2 };
 
-export type WatchEvent = { id: number; token: string; symbol: string; kind: "check" | "liquidity" | "ticker" | "drain"; text: string; at: number };
+/**
+ * Event kinds. The slow sweep (every SWEEP_MS, the full report) makes check, liquidity, ticker and drain; the fast feed
+ * sweep (every FEED_MS, the pool's own swaps) makes creator (the token's creator bought or sold), whale (a single swap
+ * of $1,000 or more), pool (liquidity taken out of the pool) and curve (a launch curve close to moving to a pool).
+ */
+export type WatchEvent = { id: number; token: string; symbol: string; kind: "check" | "liquidity" | "ticker" | "drain" | "creator" | "whale" | "pool" | "curve" | "loan"; text: string; at: number };
 type Snap = { symbol: string; checks: Record<string, { result: string; name: string }>; liquidity: number | null; twins: number | null };
 
 const db = () =>
@@ -32,7 +40,7 @@ const db = () =>
      CREATE INDEX IF NOT EXISTS events_token ON events(token, at);`,
   );
 
-const G = globalThis as unknown as { __corbelWatch?: { timer: ReturnType<typeof setInterval> | null; busy: boolean; last: number; listeners: ((e: WatchEvent) => void)[] } };
+const G = globalThis as unknown as { __corbelWatch?: { timer: ReturnType<typeof setInterval> | null; busy: boolean; last: number; listeners: ((e: WatchEvent) => void)[]; feedTimer?: ReturnType<typeof setInterval> | null; feedBusy?: boolean } };
 const st = (G.__corbelWatch ??= { timer: null, busy: false, last: 0, listeners: [] });
 
 /** Called with every new event (lib/telegram subscribes to send them). */
@@ -127,7 +135,130 @@ export async function sweepWatch(): Promise<number> {
 }
 
 /** Starts the sweep timer once per process; the first pass runs in the background right away. */
+/* ---------------------------------------------------------------------------------------------------------------
+ * The fast feed sweep (My feed, 2026-11-30): every FEED_MS, for every watched token, the pool's latest swaps and
+ * liquidity moves. It takes the terminal's shared read when it is fresh (no chain call), otherwise reads the last four
+ * hours of the pool. The first look at a token only sets the mark; events start from the next look.
+ */
+export const FEED_MS = 3 * 60_000;
+const BIG_USD = 1_000;
+type Trade = { t: number; side: "buy" | "sell"; base: number; token: number; who: string; from?: string; tx: string };
+type Lp = { t: number; kind: "add" | "remove"; base: number | null; tx: string };
+type Mkt = { trades?: Trade[]; lp?: Lp[]; dev?: { address: string } | null; base?: { usd: number; symbol?: string }; token?: { symbol?: string }; pool?: { id: string } };
+const fmtUsd = (v: number) => (v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(0)}`);
+const qty = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(2)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : v.toFixed(2));
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+async function marketOf(token: string): Promise<Mkt | null> {
+  // the terminal's own read, when someone opened the token in the last few minutes
+  const cache = (globalThis as unknown as { __corbelMarketCache?: Map<string, { at: number; body: unknown }> }).__corbelMarketCache;
+  for (const w of [4, 24, 36, 12, 1]) {
+    const c = cache?.get(`${token}:${w}`);
+    if (c && Date.now() - c.at < FEED_MS && !(c.body as { none?: boolean }).none) return c.body as Mkt;
+  }
+  const client = getClient(process.env.RPC_URL);
+  if (!client) return null;
+  const m = (await readMarket(client, token as `0x${string}`, v4PoolsFor(token) ?? [], 4)) as unknown as Mkt | null;
+  if (!m) return null;
+  const creator = launchCreator(token);
+  const who = m.pool ? poolLauncher(m.pool.id) : null;
+  const hist = who ? launcherHistory(who) : null;
+  m.dev = creator ? { address: creator } : who && hist && hist.launches <= 3 ? { address: who.toLowerCase() } : null;
+  return m;
+}
+
+/** Curves on launchpads from the shared brief (/api/pads/brief): share of the curve sold, by token. */
+function curves(): Map<string, number> {
+  const b = (globalThis as unknown as { __corbelBrief?: { body?: { near?: { token: string; sold: number }[] } } }).__corbelBrief?.body;
+  return new Map((b?.near ?? []).map((n) => [n.token.toLowerCase(), n.sold]));
+}
+
+export async function sweepFeed(): Promise<number> {
+  const d = db();
+  if (!d || st.feedBusy) return 0;
+  st.feedBusy = true;
+  let made = 0;
+  try {
+    const near = curves();
+    for (const w of watchedTokens(60)) {
+      const token = w.token.toLowerCase();
+      const m = await marketOf(token).catch(() => null);
+      const key = `m:${token}`;
+      const row = d.prepare("SELECT data FROM snap WHERE token = ?").get(key) as { data: string } | undefined;
+      const prev = row ? (JSON.parse(row.data) as { t: number; lp: number; curve: number }) : null;
+      const sym = m?.token?.symbol || w.label || short(token);
+      const rate = m?.base?.usd || 0;
+      const trades = (m?.trades ?? []).filter((x) => x.t > (prev?.t ?? Infinity));
+      const lps = (m?.lp ?? []).filter((x) => x.t > (prev?.lp ?? Infinity));
+      const dev = m?.dev?.address?.toLowerCase();
+      if (prev) {
+        // the creator: every trade, the last three
+        for (const x of trades.filter((x) => dev && (x.from ?? x.who)?.toLowerCase() === dev).slice(-3))
+          made += emit(token, sym, "creator", `The creator ${x.side === "sell" ? "sold" : "bought"} ${qty(x.token)} ${sym}${rate ? ` for about ${fmtUsd(x.base * rate)}` : ""}.`);
+        // single swaps of $1,000 or more: the three largest, and how many more
+        const big = trades.filter((x) => rate && x.base * rate >= BIG_USD && (x.from ?? x.who)?.toLowerCase() !== dev).sort((a, b) => b.base - a.base);
+        for (const x of big.slice(0, 3)) made += emit(token, sym, "whale", `A ${fmtUsd(x.base * rate)} ${x.side} by ${short(x.from ?? x.who)}.`);
+        if (big.length > 3) made += emit(token, sym, "whale", `${big.length - 3} more swaps of ${fmtUsd(BIG_USD)} or more in the last few minutes.`);
+        // liquidity taken out of the pool
+        for (const x of lps.filter((x) => x.kind === "remove").slice(-3))
+          made += emit(token, sym, "pool", `Liquidity taken out of the pool${x.base && rate ? `: about ${fmtUsd(2 * x.base * rate)}` : ""}.`);
+      }
+      // a launch curve passing 80%, said once
+      const sold = near.get(token) ?? 0;
+      if (prev && sold >= 0.8 && (prev.curve ?? 0) < 0.8) made += emit(token, sym, "curve", `${Math.round(sold * 100)}% of its launch curve is sold: it moves to a pool soon.`);
+      const t = (m?.trades ?? []).reduce((a, x) => (x.t > a ? x.t : a), prev?.t ?? 0);
+      const lp = (m?.lp ?? []).reduce((a, x) => (x.t > a ? x.t : a), prev?.lp ?? 0);
+      d.prepare("INSERT INTO snap (token, at, data) VALUES (?, ?, ?) ON CONFLICT(token) DO UPDATE SET at = excluded.at, data = excluded.data").run(key, Date.now(), JSON.stringify({ t, lp, curve: Math.max(sold, prev?.curve ?? 0) }));
+    }
+  } finally {
+    st.feedBusy = false;
+  }
+  return made;
+}
+
+/**
+ * Loans against stock tokens held by watched wallets (lib/loanWatch), every FEED_MS: an event when a loan falls
+ * through health 1.10 and again through 1.03; back above 1.15 it is armed again. The step said last is kept per
+ * wallet and market in the snapshot table ("l:<wallet>:<market>").
+ */
+const loanSt = (globalThis as unknown as { __corbelLoans?: { busy: boolean; timer: ReturnType<typeof setInterval> | null } }).__corbelLoans ??= { busy: false, timer: null };
+export async function sweepLoans(): Promise<number> {
+  if (loanSt.busy) return 0;
+  const d = db();
+  const client = getClient(process.env.RPC_URL);
+  if (!d || !client) return 0;
+  loanSt.busy = true;
+  let made = 0;
+  try {
+    const { loansOf, loanAlert } = await import("./loanWatch");
+    for (const w of watchedAddresses(MAX_TOKENS)) {
+      const loans = await loansOf(client as never, w as `0x${string}`).catch((e) => (console.error("[loans]", redact(e)), null));
+      for (const l of loans ?? []) {
+        const key = `l:${w}:${l.market}`;
+        const row = d.prepare("SELECT data FROM snap WHERE token = ?").get(key) as { data: string } | undefined;
+        const was = row ? (JSON.parse(row.data) as { said: number }).said : 0;
+        const a = loanAlert(l, was);
+        if (!a) continue;
+        if (a.text) made += emit(w, `${w.slice(0, 6)}…${w.slice(-4)}`, "loan", a.text);
+        d.prepare("INSERT INTO snap (token, at, data) VALUES (?, ?, ?) ON CONFLICT(token) DO UPDATE SET at = excluded.at, data = excluded.data").run(key, Date.now(), JSON.stringify({ said: a.said, health: l.health }));
+      }
+    }
+  } finally {
+    loanSt.busy = false;
+  }
+  return made;
+}
+
 export function startWatchSweep() {
+  if (!runsJobs()) return; // a web process leaves this to the worker (lib/role)
+  if (!loanSt.timer && process.env.CHAIN_READS) {
+    loanSt.timer = setInterval(() => void asBackground(sweepLoans), FEED_MS);
+    loanSt.timer.unref?.();
+  }
+  if (!st.feedTimer && process.env.CHAIN_READS) {
+    st.feedTimer = setInterval(() => void asBackground(sweepFeed), FEED_MS);
+    st.feedTimer.unref?.();
+  }
   if (st.timer || !process.env.CHAIN_READS) return;
   st.timer = setInterval(() => void asBackground(sweepWatch), SWEEP_MS);
   st.timer.unref?.();

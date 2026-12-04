@@ -5,11 +5,13 @@
  * who receives them, and any approval it grants. Simulated at the latest block; nothing is signed or sent.
  */
 import { useState } from "react";
-import { formatUnits } from "viem";
+import { encodeFunctionData, formatUnits, maxUint256, type Hex } from "viem";
 import { cx } from "@corbel/ui";
 import { Bay } from "./Bay";
 import { Verdict, short } from "./kit";
 import { useLinked } from "./wallet";
+import { ERC20 } from "./walletTx";
+import { getAddr } from "./wallet/addr";
 
 type Change = { asset: string; symbol: string; decimals: number; amount: string; nft: boolean };
 type Grant = { token: string; symbol: string; decimals: number; spender: string; amount: string | null; unlimited: boolean; all: boolean; revoke: boolean };
@@ -33,6 +35,15 @@ function fromJson(text: string): { from?: string; to?: string; value?: string; d
   }
 }
 
+const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
+/** A plain address with no code: what a drainer's own wallet looks like to the chain. */
+const PLAIN = "0x000000000000000000000000000000000000dEaD";
+/** Two real requests to try, simulated like any pasted one: the approval a drainer asks for, and its undoing. */
+const EXAMPLES = [
+  { label: "A site asks for all your USDG", tone: "bad", data: () => encodeFunctionData({ abi: ERC20, functionName: "approve", args: [PLAIN as Hex, maxUint256] }) },
+  { label: "Revoke that approval", tone: "good", data: () => encodeFunctionData({ abi: ERC20, functionName: "approve", args: [PLAIN as Hex, 0n] }) },
+] as const;
+
 export function TxPreview() {
   const { linked } = useLinked();
   const [f, setF] = useState({ from: "", to: "", value: "", data: "" });
@@ -40,11 +51,12 @@ export function TxPreview() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  async function run() {
-    setBusy(true);
+  async function run(x: typeof f = f) {
     setErr(null);
+    if (!/^0x[0-9a-fA-F]{40}$/.test(String(x.to ?? "").trim())) return setErr("Paste the contract or address the transaction goes to first.");
+    setBusy(true);
     try {
-      const r = await fetch("/api/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...f, from: f.from || linked?.address || "" }) });
+      const r = await fetch("/api/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...x, from: x.from || linked?.address || "" }) });
       const j = (await r.json()) as P;
       if (!r.ok || j.error) return setErr(j.error ?? "No answer.");
       setP(j);
@@ -88,8 +100,51 @@ export function TxPreview() {
             {busy ? "Simulating…" : "Show what it moves"}
           </button>
           {err && <p className="md:col-span-2 text-[13px] text-flesh">{err}</p>}
+          <div className="md:col-span-2 flex flex-wrap items-center gap-2 text-[12.5px]">
+            <span className="text-muted">Or try a real request:</span>
+            {EXAMPLES.map((e) => (
+              <button
+                key={e.label}
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const x = { from: f.from || getAddr() || linked?.address || PLAIN, to: USDG, value: "0", data: e.data() };
+                  setF(x);
+                  void run(x);
+                }}
+                className="wd-ghost h-8 px-3 text-[12.5px] disabled:opacity-60"
+              >
+                <i className="h-1.5 w-1.5 rounded-full" style={{ background: e.tone === "bad" ? "#ff4560" : "#6fe7a8" }} />
+                {e.label}
+              </button>
+            ))}
+          </div>
         </form>
       </Bay>
+
+      {!p && !busy && (
+        <section aria-label="What a preview shows" className="stx-panel overflow-hidden">
+          <header className="stx-head">
+            <span className="stx-title">What a preview shows before you sign</span>
+            <span className="stx-note">read from a simulation at the latest block</span>
+          </header>
+          <div className="grid divide-y divide-(--stx-line) md:grid-cols-4 md:divide-x md:divide-y-0">
+            {[
+              ["bad", "Leaves your wallet", "Every token, coin and NFT that would go out, with the amount.", "− amount · token"],
+              ["good", "Comes in", "What you would get back, if anything. A drainer sends nothing back.", "+ amount · token"],
+              ["mid", "Approvals it grants", "Who could move your tokens later, and whether it is all of them.", "token → spender · all, or a cap"],
+              ["info", "Whether it would fail", "A request that reverts says so, with the reason, before it costs gas.", "would fail · the reason"],
+            ].map(([tone, k, line, sample]) => (
+              <div key={k} className="space-y-2 px-5 py-4">
+                <span className="wd-tag" data-tone={tone}>{k}</span>
+                <p className="text-[13px] text-(--stx-muted)">{line}</p>
+                <p className="truncate font-mono text-[12px] text-(--stx-dim)" title="The shape of the line in the result">{sample}</p>
+              </div>
+            ))}
+          </div>
+          <p className="stx-foot">Wallets show a request as hex. This reads it the way the chain would run it, and nothing is signed, sent or kept.</p>
+        </section>
+      )}
 
       {p && (
         <Verdict

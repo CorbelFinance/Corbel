@@ -31,6 +31,8 @@ export interface Tab {
     | "loan-calc"
     | "decision-log"
     | "agent-versus"
+    | "crash-test"
+    | "agent-console"
     | "fair-launch"
     | "address-check"
     | "sell-replay"
@@ -48,6 +50,8 @@ export interface Tab {
     | "alerts"
     | "creator-dossier"
     | "sell-many"
+    | "trading-kit"
+    | "live-columns"
     | "practice"
     | "agent-learn"
     | "strategy-league";
@@ -208,7 +212,7 @@ export const LAYERS: Layer[] = [
         ],
         widget: "launch-analytics",
       },
-      { id: "check", label: "Check", body: ["Paste a contract address or a ticker."], widget: "trust-check" },
+      { id: "check", label: "Corbel Check", body: ["Paste a token, the wallet that launched it, or any address."], widget: "trust-check" },
       {
         id: "radar",
         label: "Radar",
@@ -246,9 +250,9 @@ export const LAYERS: Layer[] = [
       ["Compare", "Chain price against the reference price, with the premium or discount."],
       ["Session", "See whether mint and burn are open ({{mintBurnWindow}})."],
       ["Float", "See what share of the token sits in meme-coin pools."],
-      ["Borrow", "Size a Morpho loan against it, with the liquidation price."],
+      ["Borrow", "Compare the lending markets for it, then size a loan with the liquidation price."],
     ],
-    terms: [{ label: "Morpho LLTV, stock tokens vs USDG", fact: "morphoLltv" }],
+    terms: [{ label: "Liquidation LTV, stock tokens vs USDG", fact: "stockLoanLltv" }],
     doesnt: [
       "It doesn't make a weekend price fair. It shows how far off it is.",
       "It doesn't give you the share itself.",
@@ -282,7 +286,7 @@ export const LAYERS: Layer[] = [
       {
         id: "baskets",
         label: "Baskets",
-        body: ["Buy several stock tokens in one transaction, weighted the way you choose, each with its own floor."],
+        body: ["Ready baskets or your own pick of stock tokens, each part on its best route, confirmed once in your wallet."],
         widget: "basket",
       },
       {
@@ -352,6 +356,18 @@ export const LAYERS: Layer[] = [
         label: "Sell many",
         body: ["Pick the small holdings you want out of. Each is quoted at the latest block, then sold into ETH."],
         widget: "sell-many",
+      },
+      {
+        id: "kit",
+        label: "Trading kit",
+        body: ["PnL, position size, DCA, slippage at your size, gas in dollars and market cap: the everyday calculators in one place."],
+        widget: "trading-kit",
+      },
+      {
+        id: "columns",
+        label: "Launch columns",
+        body: ["New launches, curves about to graduate and tokens that just reached a pool, side by side and live."],
+        widget: "live-columns",
       },
       {
         id: "whales",
@@ -442,6 +458,8 @@ export const LAYERS: Layer[] = [
         ],
         widget: "mandate-lab",
       },
+      { id: "console", label: "Console", step: "Watch an agent work", body: ["One mandate on mainnet: every trade and refusal the contract wrote, and what is left in each budget."], widget: "agent-console" },
+      { id: "agent-run", label: "Agent Run", step: "Test a plan for free", body: ["Write a plan in words. An AI agent trades it with paper money on live prices, under rules you pick.", "Watch every decision, every refusal and the result."], widget: "crash-test" },
       { id: "versus", label: "Versus", step: "Two agents, one market", body: ["Two mandates on one market, run side by side by the real contract.", "See what each traded, what it refused and the bond it lost."], widget: "agent-versus" },
       {
         id: "league",

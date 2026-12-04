@@ -7,6 +7,7 @@
  * turn by the real answer), the policy (strictness gauge, limits, checks, lists), a replay on today's
  * trending tokens (tiles and the rules that refused them) and the hand-off console (HTTP, MCP, JSON, link).
  */
+import { useUnits } from "./useNet";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { cx } from "@corbel/ui";
@@ -57,7 +58,7 @@ const KEY = "corbel.guard.policy";
 const pctS = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 2 : 1)}%`;
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
 
-function qs(p: Policy, token: string, side: "buy" | "sell", pay: Pay, amount: string) {
+function qs(p: Policy, token: string, side: "buy" | "sell", pay: string, amount: string) {
   const u = new URLSearchParams({ token, side, pay, amount, minScore: String(p.minScore), maxImpact: String(p.maxImpact), must: p.must.join(",") });
   if (p.maxIn) u.set("maxIn", p.maxIn);
   if (p.noHooks) u.set("hooks", "0");
@@ -114,9 +115,16 @@ function Slider({ label, value, min, max, step, fmt, onChange, hint }: { label: 
 }
 
 export function AgentGuard() {
+  // Elysium: the API reads USDG as USDC, ETH as HYPE and WETH as WHYPE; the labels say so
+  const U = useUnits();
+  const lab = (x: Pay) => (x === "USDG" ? U.usd : x === "ETH" ? U.native : U.wrapped);
   const [p, setP] = useState<Policy>(PRESETS[1]!.p);
   const [preset, setPreset] = useState("balanced");
+  // the first token to try: one traded on the network chosen in the header
   const [token, setToken] = useState("0x0bd7d308f8e1639fab988df18a8011f41eacad73");
+  useEffect(() => {
+    if (U.ely) void Promise.resolve().then(() => setToken((t) => (t === "0x0bd7d308f8e1639fab988df18a8011f41eacad73" ? "0xe45a355d9e9cad2ad85f2d03e3ee3102a036acf0" : t)));
+  }, [U.ely]);
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [pay, setPay] = useState<Pay>("USDG");
   const [amount, setAmount] = useState("100");
@@ -171,7 +179,10 @@ export function AgentGuard() {
     save(x.p);
   };
 
-  const url = useMemo(() => qs(p, token, side, pay, amount), [p, token, side, pay, amount]);
+  // on Elysium the call names Elysium's own coins (the API takes both spellings)
+  const payQ = U.ely ? lab(pay) : pay;
+  // the link an agent copies names the network: an agent has no cookie
+  const url = useMemo(() => qs(p, token, side, payQ, amount) + (U.ely ? "&net=elysium" : ""), [p, token, side, payQ, amount, U.ely]);
   const gates = useMemo(() => plan(p), [p]);
   const strict = strictness(p);
   const run = async () => {
@@ -197,7 +208,7 @@ export function AgentGuard() {
         const i = next++;
         const h = hot[i]!;
         try {
-          rows[i] = { ...h, v: (await fetch(qs(p, h.token, "buy", "USDG", p.maxIn || "100")).then((r) => r.json())) as Verdict };
+          rows[i] = { ...h, v: (await fetch(qs(p, h.token, "buy", U.usd, p.maxIn || "100")).then((r) => r.json())) as Verdict };
         } catch {
           rows[i] = { ...h, v: { verdict: "deny", symbol: null, quote: null, error: "No answer" } };
         }
@@ -251,7 +262,7 @@ export function AgentGuard() {
             ))}
           </div>
           <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" aria-label="Amount" className="h-10 w-24 rounded-xl bg-transparent px-2 text-right tabular-nums text-[18px] text-text outline-none" />
-          <Pick label="Paid with" value={pay} onChange={setPay} className="w-28" options={(["USDG", "ETH", "WETH"] as const).map((x) => ({ value: x, label: x }))} />
+          <Pick label="Paid with" value={pay} onChange={setPay} className="w-28" options={(["USDG", "ETH", "WETH"] as const).map((x) => ({ value: x, label: lab(x) }))} />
           <span className="px-1 text-[13px] text-muted">{side === "buy" ? "into" : "of"}</span>
           <div className="flex h-10 min-w-[14rem] flex-1 items-center gap-2 rounded-xl border border-[var(--bay-edge)] bg-[var(--bay-bg)] pl-2 focus-within:border-[var(--bay-acc)]">
             <TokenAvatar address={token} symbol={sym ?? "?"} size={22} />
@@ -452,7 +463,7 @@ export function AgentGuard() {
               </>
             }
           >
-            {!replay && <p className="px-5 pb-5 text-[13px] text-muted">{`Checks a buy of ${p.maxIn || "100"} USDG in each of the ${hot.length || "top"} trending tokens, one by one, with this policy.`}</p>}
+            {!replay && <p className="px-5 pb-5 text-[13px] text-muted">{`Checks a buy of ${p.maxIn || "100"} ${U.usd} in each of the ${hot.length || "top"} trending tokens, one by one, with this policy.`}</p>}
             {replay && (
               <>
                 <div className="mx-5 flex h-2 gap-[3px]">

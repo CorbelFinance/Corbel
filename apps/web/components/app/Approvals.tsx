@@ -5,19 +5,25 @@
  * dangerous approval is revoked here with one transaction the visitor signs in their own wallet: approve(spender, 0).
  * Corbel never holds or moves anything.
  */
-import { useCallback, useState } from "react";
+import { Reading } from "./wallet/Reading";
+import { useCallback, useContext, useMemo, useState } from "react";
+import { linesOf, usd, usePortfolio } from "./walletData";
 import { encodeFunctionData, formatUnits, type Hex } from "viem";
 import { cx } from "@corbel/ui";
 import { Bay } from "./Bay";
 import { Verdict, short } from "./kit";
-import { WalletPick } from "./WalletPick";
+import { InDesk, WalletPick } from "./WalletPick";
+import { TokenAvatar } from "./TokenAvatar";
+import { AddrMark } from "./wallet/AddrMark";
 import { useLinked } from "./wallet";
-import { ERC20, EXPLORER, niceError, ready, send } from "./walletTx";
+import { ERC20, niceError, ready, send, txLink } from "./walletTx";
+import { readNet } from "./useNet";
 
 type A = { token: string; symbol: string; decimals: number; spender: string; spenderName: string | null; spenderIsContract: boolean; allowance: string; unlimited: boolean; balance: string; risk: "danger" | "caution" | "ok"; why: string };
 type R = { owner: string; block: string; windows: number; fromBlock: string; approvals: A[]; ms: number; error?: string };
 const SCAN = "https://robinhoodchain.blockscout.com";
 const TONE = { danger: "text-flesh", caution: "text-amber", ok: "text-leaf" } as const;
+const TAG = { danger: "bad", caution: "mid", ok: "good" } as const;
 const LABEL = { danger: "Danger", caution: "Check", ok: "Known" } as const;
 
 const amount = (raw: string, dec: number) => {
@@ -26,6 +32,7 @@ const amount = (raw: string, dec: number) => {
 };
 
 export function Approvals() {
+  const desk = useContext(InDesk);
   const { linked } = useLinked();
   const [addr, setAddr] = useState<string | null>(null);
   const [r, setR] = useState<R | null>(null);
@@ -55,24 +62,95 @@ export function Approvals() {
     const k = `${a.token}:${a.spender}`;
     setTx((x) => ({ ...x, [k]: { state: "busy" } }));
     try {
-      const p = await ready(linked?.rdns);
+      // the revoke goes out on the network the list was read from
+      const p = await ready(linked?.rdns, readNet());
       const data = encodeFunctionData({ abi: ERC20, functionName: "approve", args: [a.spender as Hex, 0n] }) as Hex;
       // send() waits for the block and throws when the revoke reverts
       const hash = await send(p, linked!.address, a.token, data, "The revoke");
       setTx((x) => ({ ...x, [k]: { state: "done", hash } }));
       // reward points: the server checks the revoke on chain before counting it
-      void fetch("/api/rewards/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tx: hash }) }).catch(() => undefined);
+      if (readNet() === "robinhood") void fetch("/api/rewards/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ tx: hash }) }).catch(() => undefined);
       if (addr) void load(addr, true);
     } catch (e) {
       setTx((x) => ({ ...x, [k]: { state: "error", msg: niceError(e, "The wallet did not sign.") } }));
     }
   }
 
+  // revoke all in one (roadmap): every risky approval in one confirmation where the wallet can batch calls
+  // (EIP-5792 wallet_sendCalls); a wallet that cannot is asked once per approval, in the same order
+  const [all, setAll] = useState<{ state: "busy" | "done" | "error"; msg: string } | null>(null);
+  async function revokeAll() {
+    const list = (r?.approvals ?? []).filter((x) => x.risk !== "ok" && x.allowance !== "0");
+    if (!list.length || !linked) return;
+    setAll({ state: "busy", msg: `Revoking ${list.length} approvals: confirm in your wallet` });
+    try {
+      const p = await ready(linked.rdns, readNet());
+      const calls = list.map((a) => ({ to: a.token, data: encodeFunctionData({ abi: ERC20, functionName: "approve", args: [a.spender as Hex, 0n] }) as Hex, value: "0x0" }));
+      let batched = false;
+      try {
+        const chainId = (await p.request({ method: "eth_chainId" })) as string;
+        const res = (await p.request({ method: "wallet_sendCalls", params: [{ version: "2.0.0", chainId, from: linked.address, atomicRequired: false, calls }] })) as { id?: string } | string;
+        const id = typeof res === "string" ? res : res.id;
+        batched = true;
+        setAll({ state: "busy", msg: `Sent as one batch of ${list.length}: waiting for the block` });
+        for (let i = 0; i < 120 && id; i++) {
+          const st = (await p.request({ method: "wallet_getCallsStatus", params: [id] })) as { status?: number | string };
+          if (st.status === 200 || st.status === "CONFIRMED") break;
+          if (typeof st.status === "number" && st.status >= 400) throw new Error("The batch failed on chain.");
+          await new Promise((res2) => setTimeout(res2, 1500));
+        }
+      } catch (e) {
+        // a refusal stops here; only a wallet without batching falls back to one approval at a time
+        if (batched || (e as { code?: number }).code === 4001) throw e;
+        // no batching in this wallet: one confirmation per approval
+        for (let i = 0; i < list.length; i++) {
+          setAll({ state: "busy", msg: `Your wallet cannot batch: revoke ${i + 1} of ${list.length}, confirm in your wallet` });
+          await send(p, linked.address, list[i]!.token, calls[i]!.data, "The revoke");
+        }
+      }
+      setAll({ state: "done", msg: `${list.length} approvals revoked.` });
+      if (addr) void load(addr, true);
+    } catch (e) {
+      setAll({ state: "error", msg: niceError(e, "The wallet did not sign.") });
+    }
+  }
+
+  // what each approval puts at risk in dollars: the part of the balance it may take, at the pool price the wallet
+  // bar reads (the same shared read, no second request)
+  const { p: port } = usePortfolio(addr ? `/api/portfolio?address=${addr}` : null);
+  const unit = useMemo(() => {
+    const m = new Map<string, number>();
+    if (port && !port.error) for (const l of linesOf(port).lines) if (l.amount > 0) m.set(l.token.toLowerCase(), l.usd / l.amount);
+    return m;
+  }, [port]);
+  const atRisk = (a: A) => {
+    const u = unit.get(a.token.toLowerCase());
+    if (u === undefined) return null;
+    const bal = BigInt(a.balance), al = BigInt(a.allowance);
+    const take = a.unlimited || al >= bal ? bal : al;
+    return Number(formatUnits(take, a.decimals)) * u;
+  };
+  const riskSum = (r?.approvals ?? []).filter((a) => a.risk !== "ok").reduce((s, a) => s + (atRisk(a) ?? 0), 0);
+  const allSum = (r?.approvals ?? []).reduce((s, a) => s + (atRisk(a) ?? 0), 0);
   const n = r?.approvals.length ?? 0;
   const danger = r?.approvals.filter((x) => x.risk === "danger").length ?? 0;
   const caution = r?.approvals.filter((x) => x.risk === "caution").length ?? 0;
   return (
     <div className="space-y-4">
+      {desk && <WalletPick onPick={(a) => void load(a)} busy={busy} cta="Check approvals" />}
+      {desk && busy && !r && addr && (
+        <Reading
+          addr={addr}
+          limit={60}
+          parts={[
+            { k: "Approvals it signed", line: "Approval events from this wallet in the recent log windows", done: false },
+            { k: "Common routers", line: "the routers most wallets approve, read directly", done: false },
+          ]}
+          note="Both come in one answer from the chain. A wallet that signed many approvals takes longer; nothing is signed meanwhile."
+        />
+      )}
+      {desk && err && <p className="stx-panel px-4 py-3 text-[13px] text-(--stx-down)">{err}</p>}
+      {!desk && (
       <Bay
         tone="violet"
         kicker="Shield · read-only until you sign"
@@ -85,6 +163,7 @@ export function Approvals() {
           {err && <p className="mx-5 mt-3 text-[13px] text-flesh">{err}</p>}
         </div>
       </Bay>
+      )}
 
       {!r && (
         <section aria-label="How approvals are judged" className="overflow-hidden rounded-2xl border border-line bg-[#0e0e0e]">
@@ -135,40 +214,98 @@ export function Approvals() {
                 : "This wallet has no live token approvals in the window read."}
         </Verdict>
       )}
+      {r && mine && danger + caution > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-flesh/40 bg-flesh/[0.05] px-4 py-3">
+          <button type="button" disabled={all?.state === "busy"} onClick={() => void revokeAll()} className="rounded-lg bg-flesh px-4 py-2 text-[13.5px] font-semibold text-[#14060a] transition-[filter] hover:brightness-110 disabled:opacity-60">
+            {`Revoke all ${danger + caution} risky`}
+          </button>
+          <span className={cx("text-[12.5px]", all?.state === "error" ? "text-flesh" : all?.state === "done" ? "text-leaf" : "text-muted")}>
+            {all?.msg ?? "One confirmation if your wallet can batch calls; otherwise one per approval. Known contracts stay approved."}
+          </span>
+        </div>
+      )}
 
       {r && n > 0 && (
-        <section className="overflow-hidden rounded-2xl border border-line bg-[#0e0e0e]">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse text-left text-[13.5px]">
+        <section className="stx-panel overflow-hidden">
+          <header className="stx-head">
+            <span className="stx-title">Live approvals</span>
+            <span className="stx-note">{`${n} found · risky first`}</span>
+            <span className="ml-auto flex items-baseline gap-4 text-[12px]">
+              <span className="text-(--stx-muted)">
+                In risky approvals <span className={cx("font-mono text-[14px]", riskSum > 0 ? "text-(--stx-down)" : "text-(--stx-text)")}>{port ? usd(riskSum) : "…"}</span>
+              </span>
+              <span className="text-(--stx-muted)">
+                In all <span className="font-mono text-[14px] text-(--stx-text)">{port ? usd(allSum) : "…"}</span>
+              </span>
+            </span>
+          </header>
+          <div className="overflow-x-auto px-3 pb-2">
+            <table className="wd-rows min-w-[920px]">
               <thead>
-                <tr className="border-b border-line text-[12px] uppercase tracking-[0.08em] text-muted">
-                  {["Risk", "Token", "Spender", "May take", "You hold", ""].map((h) => (
-                    <th key={h} scope="col" className="px-4 py-3 font-medium">{h}</th>
+                <tr>
+                  {["Token", "Who may move it", "May take", "At risk now", "Risk", ""].map((h, i) => (
+                    <th key={h || i} scope="col" className={i === 2 || i === 3 ? "text-right" : undefined}>{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {r.approvals.map((a) => {
+                {[...r.approvals].sort((x, y) => ({ danger: 0, caution: 1, ok: 2 })[x.risk] - ({ danger: 0, caution: 1, ok: 2 })[y.risk]).map((a) => {
                   const k = `${a.token}:${a.spender}`;
                   const t = tx[k];
                   return (
-                    <tr key={k} className="border-b border-line/60 align-top">
-                      <td className="px-4 py-3">
-                        <span className={cx("font-mono text-[12px] uppercase tracking-[0.08em]", TONE[a.risk])}>{LABEL[a.risk]}</span>
+                    <tr key={k} style={a.risk === "danger" ? { boxShadow: "inset 2px 0 0 #ff4560" } : undefined}>
+                      <td>
+                        <span className="flex items-center gap-2.5">
+                          <TokenAvatar address={a.token} symbol={a.symbol} size={30} />
+                          <span className="min-w-0">
+                            <a href={`/app/trust/check?q=${a.token}`} className="block font-medium text-text hover:underline">{a.symbol}</a>
+                            <span className="sub">{`you hold ${amount(a.balance, a.decimals)}`}</span>
+                          </span>
+                        </span>
                       </td>
-                      <td className="px-4 py-3">
-                        <a href={`${SCAN}/token/${a.token}`} target="_blank" rel="noreferrer" className="font-mono text-text hover:underline">{a.symbol}</a>
+                      <td>
+                        <span className="flex items-center gap-2.5">
+                          {a.spenderIsContract ? (
+                            <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[8px] bg-[#12151a] font-mono text-[10px] text-[#8f9bff] shadow-[inset_0_0_0_1px_rgba(143,155,255,0.25)]" aria-hidden>
+                              {"</>"}
+                            </span>
+                          ) : (
+                            <AddrMark address={a.spender} size={30} className="rounded-[8px]" />
+                          )}
+                          <span className="min-w-0">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <a href={`${SCAN}/address/${a.spender}`} target="_blank" rel="noreferrer" className="text-text hover:underline">{`${a.spenderName ?? short(a.spender)} ↗`}</a>
+                              <span className="wd-tag" data-tone={a.spenderIsContract ? "info" : "bad"}>{a.spenderIsContract ? "contract" : "plain wallet"}</span>
+                            </span>
+                            <span className="sub max-w-[24rem]">{a.why}</span>
+                          </span>
+                        </span>
                       </td>
-                      <td className="px-4 py-3">
-                        <a href={`${SCAN}/address/${a.spender}`} target="_blank" rel="noreferrer" className="font-mono text-text hover:underline">{a.spenderName ?? short(a.spender)} ↗</a>
-                        <p className="mt-1 max-w-[22rem] text-[12.5px] text-muted">{a.why}</p>
+                      <td className="num">
+                        <span className={a.unlimited ? "text-(--stx-warn)" : "text-text"}>{a.unlimited ? "Everything" : amount(a.allowance, a.decimals)}</span>
+                        <span className="wd-bar ml-auto mt-1.5 block w-24" title={a.unlimited ? "Can take all of it, now and later" : "Share of what you hold it can take"}>
+                          <i style={{ width: `${a.unlimited || BigInt(a.balance) === 0n ? 100 : Math.min(100, Number((BigInt(a.allowance) * 100n) / BigInt(a.balance)))}%`, background: a.risk === "danger" ? "#ff4560" : a.risk === "caution" ? "#e3b341" : "#6fe7a8" }} />
+                        </span>
+                        <span className="sub">{a.unlimited ? "all of it, now and later" : BigInt(a.balance) === 0n ? "you hold none now" : "of what you hold"}</span>
                       </td>
-                      <td className={cx("px-4 py-3 font-mono", a.unlimited ? "text-amber" : "text-text")}>{a.unlimited ? "Everything" : amount(a.allowance, a.decimals)}</td>
-                      <td className="px-4 py-3 font-mono text-text">{amount(a.balance, a.decimals)}</td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="num">
+                        {(() => {
+                          const v = atRisk(a);
+                          return (
+                            <>
+                              <span className={v && a.risk !== "ok" ? "text-(--stx-down)" : "text-text"}>{v === null ? (port ? "—" : "…") : usd(v)}</span>
+                              <span className="sub">{v === null ? (port ? "no pool price" : "pricing") : "at pool price"}</span>
+                            </>
+                          );
+                        })()}
+                      </td>
+                      <td>
+                        <span className="wd-tag" data-tone={TAG[a.risk]}>{LABEL[a.risk]}</span>
+                      </td>
+                      <td className="text-right">
                         {mine ? (
                           t?.state === "done" ? (
-                            <a href={EXPLORER + t.hash} target="_blank" rel="noreferrer" className="font-mono text-[12px] text-leaf underline underline-offset-4">Revoked ↗</a>
+                            <a href={txLink(t.hash!, readNet())} target="_blank" rel="noreferrer" className="font-mono text-[12px] text-leaf underline underline-offset-4">Revoked ↗</a>
                           ) : (
                             <>
                               <button type="button" disabled={t?.state === "busy"} onClick={() => void revoke(a)} className={cx("h-9 rounded-lg border px-4 text-[13px] font-semibold disabled:opacity-50", a.risk === "ok" ? "border-line text-muted hover:text-text" : "border-flesh/60 text-flesh hover:bg-flesh/10")}>
@@ -187,7 +324,7 @@ export function Approvals() {
               </tbody>
             </table>
           </div>
-          <p className="border-t border-line px-4 py-3 text-[12.5px] text-muted">Revoke sends approve(spender, 0) on that token from your wallet. It costs a little gas and moves no tokens.</p>
+          <p className="stx-foot">Revoke sends approve(spender, 0) on that token from your wallet. It costs a little gas and moves no tokens.</p>
         </section>
       )}
     </div>

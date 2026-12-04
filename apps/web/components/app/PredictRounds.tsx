@@ -44,7 +44,7 @@ export function PredictRounds() {
   useEffect(() => {
     let off = false;
     const load = () =>
-      fetch(`/api/market?token=${asset.token}&w=4`)
+      fetch(`/api/market?token=${asset.token}&w=4&auto=1`)
         .then((r) => (r.ok ? r.json() : null))
         .then((j: { trades?: { t: number; price: number }[] } | null) => !off && j?.trades && setTrades([...j.trades].reverse().map((x) => ({ t: x.t, price: x.price }))))
         .catch(() => undefined);

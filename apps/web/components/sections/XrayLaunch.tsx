@@ -73,7 +73,7 @@ export function XrayLaunch() {
 
   useEffect(() => {
     let alive = true;
-    fetch("/api/launches")
+    fetch("/api/launches?auto=1")
       .then((r) => (r.ok ? r.json() : null))
       .then((j: { hours?: { v2: number; v4: number }[]; liveness?: { v2Known: number; v2Dead: number } } | null) => {
         if (!alive || !j?.hours) return;

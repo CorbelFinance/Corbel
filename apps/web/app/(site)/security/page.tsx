@@ -1,4 +1,5 @@
 import { BRAND } from "@corbel/config";
+import { MailLink } from "@/components/site/NoMangle";
 
 export const metadata = {
   title: "Security",
@@ -166,7 +167,7 @@ export default function Security() {
               {x}
             </span>
           ))}
-          <span className="w-full text-[12.5px] text-muted">Not by email, DM or X. Anyone who asks is not Corbel. Our only Telegram is t.me/corbelfinance and our only X is x.com/corbelfinance.</span>
+          <span className="w-full text-[12.5px] text-muted">Not by email, DM or X. Anyone who asks is not Corbel. Our only Telegram is t.me/CorbelChannel (news) and t.me/corbelchat (chat), and our only X is x.com/corbelfinance.</span>
         </div>
       </section>
 
@@ -192,9 +193,7 @@ export default function Security() {
         <Head id="report" n="06" title="Report a security issue" />
         <p className="mt-4 max-w-2xl text-[15px] text-muted">
           {"Email "}
-          <a href={`mailto:${BRAND.email}?subject=Security`} className="text-leaf underline underline-offset-4">
-            {BRAND.email}
-          </a>
+          <MailLink email={BRAND.email} subject="Security" className="text-leaf underline underline-offset-4" />
           {" with the subject “Security”. Please tell us before anyone else, and give us a fair window to fix it."}
         </p>
       </section>

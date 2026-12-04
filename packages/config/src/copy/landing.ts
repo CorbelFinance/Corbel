@@ -274,11 +274,11 @@ export const FOOTER = {
     {
       title: "Product",
       links: [
-        { label: "Account", href: "/layers/account" },
-        { label: "Trust", href: "/layers/trust" },
-        { label: "Stocks", href: "/layers/stocks" },
-        { label: "Trade", href: "/layers/trade" },
-        { label: "Agents", href: "/layers/agents" },
+        { label: "Account", href: "/docs/earn" },
+        { label: "Trust", href: "/docs/trust" },
+        { label: "Stocks", href: "/docs/stocks" },
+        { label: "Trade", href: "/docs/trade" },
+        { label: "Agents", href: "/docs/mandate" },
       ],
     },
     {
@@ -289,7 +289,7 @@ export const FOOTER = {
         { label: "Token", href: "/#token" },
         { label: "FAQ", href: "/#faq" },
         { label: "Rewards", href: "/rewards" },
-        { label: "Burns", href: "/burn" },
+        { label: "Burns and locks", href: "/burn" },
         { label: "Roadmap", href: "/roadmap" },
         { label: "Changelog", href: "/changelog" },
         { label: "Accuracy", href: "/accuracy" },
@@ -303,7 +303,7 @@ export const FOOTER = {
       title: "Community",
       links: [
         { label: "X", href: "https://x.com/corbelfinance" },
-        { label: "Telegram", href: "https://t.me/corbelfinance" },
+        { label: "Telegram", href: "https://t.me/CorbelChannel" },
       ],
     },
     {
@@ -322,15 +322,23 @@ export const FOOTER = {
   signature: "Check a token",
 };
 
-export const NAV = [
+export type NavItem = { label: string; href: string; children?: { label: string; href: string; line: string }[] };
+export const NAV: NavItem[] = [
   { label: "Safety", href: "/#safety" },
   { label: "Token", href: "/#token" },
   { label: "FAQ", href: "/#faq" },
   { label: "Rewards", href: "/rewards" },
-  { label: "Burn", href: "/burn" },
+  { label: "Vote", href: "/vote" },
+  { label: "Burn & Lock", href: "/burn" },
   { label: "Roadmap", href: "/roadmap" },
   { label: "Changelog", href: "/changelog" },
   { label: "Analytics", href: "/analytics" },
-  { label: "Docs", href: "/docs" },
-  { label: "Security", href: "/security" },
+  {
+    label: "Docs",
+    href: "/docs",
+    children: [
+      { label: "Docs", href: "/docs", line: "Every tool, how to use it, use cases" },
+      { label: "Security", href: "/security", line: "Contracts, servers, fees and platforms" },
+    ],
+  },
 ];

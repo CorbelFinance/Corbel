@@ -17,6 +17,11 @@ export async function GET(req: Request) {
   const g = await guardWait(req, "assets", 10_000);
   if ("blocked" in g) return g.blocked;
   try {
+    if ((await import("@/lib/net")).netOf(req) === "elysium") {
+      const body = await (await import("@/lib/elysiumIndex")).elyCreatorBody(address);
+      if (!body.head) return Response.json({ error: "Reading every Elysium launch for the first time. Try again in a minute." }, { status: 503 });
+      return Response.json(body);
+    }
     const d = creatorDossier(address);
     if (!d) return Response.json({ error: "The index is not reachable right now. Try again in a minute." }, { status: 503 });
     const pads = padsOf(d.tokens.map((t) => t.token));

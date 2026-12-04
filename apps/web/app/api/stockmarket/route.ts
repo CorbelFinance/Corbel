@@ -1,8 +1,11 @@
+import { bgEvery } from "@/lib/role";
 import { stockCandidates } from "@corbel/indexer";
 import { redact, asBackground } from "@corbel/data/chain";
 import { guardWait } from "@/lib/guard";
-import { keepSnap, loadSnap } from "@/lib/snapshot";
+import { followSnap, keepSnap, loadSnap } from "@/lib/snapshot";
+import { follows } from "@/lib/role";
 import { dsAllPairs, type DsPair } from "@/lib/pairs";
+import { markClose, sinceClose } from "@/lib/closeMark";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -12,7 +15,7 @@ export const runtime = "nodejs";
  * per pool, with breadth and concentration. Pool figures come from the pairs index (all venues); which tokens count as
  * stock tokens comes from our index. One shared snapshot, refreshed every five minutes.
  */
-const TTL = 300_000;
+const TTL = bgEvery(300_000);
 export type MStock = { token: string; symbol: string; name: string; volume: number; liquidity: number; trades: number; change: number | null; price: number | null; pools: number; venues: number };
 export type MVenue = { id: string; volume: number; liquidity: number; trades: number; pools: number; stocks: number };
 export type MPool = { pair: string; venue: string; symbol: string; quote: string; volume: number; liquidity: number; trades: number; price: number | null; gap: number | null; turnover: number | null };
@@ -43,10 +46,23 @@ function share(vals: number[], cuts: number[]) {
 }
 
 function refresh() {
+  // a web process never scans: it takes what the worker last wrote (lib/role)
+  if (follows()) {
+    const s = followSnap<Snap>("stockmarket");
+    if (s) state.snap = s;
+    return Promise.resolve();
+  }
   if (state.running) return state.running;
   // a refresh is background work: visitors' own reads go ahead of it
   state.running = asBackground(async () => {
-    const cands = stockCandidates(300) ?? [];
+    // only tokens that run an issuer's code: a lookalike copies the name ("NVIDIA • Robinhood Token") and passed the
+    // name match, so two fake NVDA tokens at $0.0000017 sat in the market and the collateral index.
+    // The stock desk reads every candidate's code; its lookalikes are left out here, and once it has run, only its
+    // issuer rows are kept.
+    const desk = (globalThis as unknown as { __corbelDesk?: { snap: { rows: { address: string }[]; lookalikes: { address: string }[] } | null } }).__corbelDesk?.snap ?? loadSnap<{ at: number; rows: { address: string }[]; lookalikes: { address: string }[] }>("stocks");
+    const issued = new Set((desk?.rows ?? []).map((r) => r.address.toLowerCase()));
+    const fake = new Set((desk?.lookalikes ?? []).map((r) => r.address.toLowerCase()));
+    const cands = (stockCandidates(300) ?? []).filter((c) => !fake.has(c.address.toLowerCase()) && (!issued.size || issued.has(c.address.toLowerCase())));
     const known = new Map(cands.map((c) => [c.address.toLowerCase(), c]));
     // a stock can sit on either side of a pair (TSLA/USDG or SPY/TSLA): count the pair for each stock side,
     // flipped so the stock is the base and the price is the stock's
@@ -152,6 +168,7 @@ function refresh() {
     .finally(() => {
       state.running = null;
       keepSnap("stockmarket", state.snap);
+      if (state.snap) markClose(state.snap.stocks);
     });
   return state.running;
 }
@@ -169,7 +186,7 @@ export async function GET(req: Request) {
       const p = refresh();
       if (!state.snap) await Promise.race([p, new Promise((r) => setTimeout(r, 20_000))]);
     }
-    if (state.snap) return Response.json(state.snap);
+    if (state.snap) return Response.json({ ...state.snap, sinceClose: sinceClose() });
     return Response.json({ warming: true }, { status: 202 });
   } finally {
     g.release();

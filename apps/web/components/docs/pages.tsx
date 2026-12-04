@@ -8,13 +8,15 @@ import { BRAND, FACTS, FLAGS, LAYERS, MANDATE_DEMO, STATUS_BANNER, STATUS_LABEL 
 import { DOCS_SAMPLE } from "@corbel/data";
 import { StatusChip } from "@corbel/ui";
 import { Callout, Code, DTable, Facts, Next, P, Sec, Steps } from "./kit";
+import { TOOL_DOCS, TOOL_GROUPS, ToolIndex } from "./toolPages";
+import { VERDICTS, VERDICTS_READ } from "@/lib/verdicts";
 
 const BASE = `https://${BRAND.domains.site}`;
 /** Mirrors CorbelPredict: early weight bonus, fee to the Gap Fund, challenge window, stall before refunds. */
 const PREDICT = { early: 50, fee: 1, challengeHours: 6, stallDays: 14 } as const;
 
 export type DocSection = { id: string; title: string };
-export type Doc = { slug: string; group: string; code: string; title: string; lede: string; sections: DocSection[]; body: () => ReactNode };
+export type Doc = { slug: string; group: string; code: string; title: string; lede: string; sections: DocSection[]; body: () => ReactNode; open?: { href: string; label: string; text: string } };
 
 const MARK = {
   pass: <span className="text-leaf">✓ Pass</span>,
@@ -23,6 +25,9 @@ const MARK = {
   unknown: <span className="text-muted">? Unknown</span>,
 };
 
+const WIDGET_SAMPLE = `<iframe
+  src="${BASE}/embed/check?token=0x5fc5360d0400a0fd4f2af552add042d716f1d168&amount=10"
+  width="360" height="520" style="border:0;border-radius:12px" title="Token check"></iframe>`;
 const TOKEN_SAMPLE = `curl "${BASE}/api/token?q=0x5fc5360d0400a0fd4f2af552add042d716f1d168"
 
 {
@@ -106,13 +111,18 @@ export const DOCS: Doc[] = [
     title: "What Corbel is",
     lede: "One app for Robinhood Chain: check a token before you buy it, swap on the best route, see what pools pay, stake on what the chain will show, give an agent a budget it can't break, and talk to AI models.",
     sections: [
+      { id: "tools", title: "Every tool, one page each" },
       { id: "status", title: "Where things stand" },
       { id: "real", title: "What is real today" },
       { id: "paths", title: "Pick a path" },
     ],
     body: () => (
       <>
-        <Sec id="status" n="01" title="Where things stand">
+        <Sec id="tools" n="01" title="Every tool, one page each">
+          <P>Each tool in the app has its own page here: what it is, a picture of it, when to use it, how to use it step by step and what every number on its screen means. The <b>How it works</b> button at the bottom of every tool opens its page.</P>
+          <ToolIndex />
+        </Sec>
+        <Sec id="status" n="02" title="Where things stand">
           <P>Eight layers share one account. Most tools run on Robinhood Chain mainnet today; Launch and Shield are not open yet.</P>
           <DTable
             code="D-01"
@@ -123,7 +133,7 @@ export const DOCS: Doc[] = [
             foot={<span>Live = on mainnet today; anything that moves money is signed in your own wallet</span>}
           />
         </Sec>
-        <Sec id="real" n="02" title="What is real today">
+        <Sec id="real" n="03" title="What is real today">
           <Facts
             rows={[
               ["Chain", `Robinhood Chain, id ${FACTS.chainId.value}`],
@@ -136,7 +146,7 @@ export const DOCS: Doc[] = [
           />
           <Callout tone="risk">Nothing here is audited. A clean report is not a guarantee, and a simulation is one block of the chain.</Callout>
         </Sec>
-        <Sec id="paths" n="03" title="Pick a path">
+        <Sec id="paths" n="04" title="Pick a path">
           <Next
             items={[
               { href: "/docs/quickstart", code: "D-02", title: "Check a token", text: "One address or ticker, seven checks, a minute." },
@@ -149,7 +159,7 @@ export const DOCS: Doc[] = [
               { href: "/docs/wallet", code: "D-15", title: "Wallet tools", text: "Exposure, stress test, paper trading, share links." },
               { href: "/docs/app-overview", code: "D-24", title: "The Overview page", text: "The whole app on one page, block by block." },
               { href: "/docs/launch-agent", code: "D-25", title: "The launch agent", text: "What it reads, what it flags, curves near graduation." },
-              { href: "/docs/networks", code: "D-26", title: "Networks", text: "Robinhood Chain today, Elysium next." },
+              { href: "/docs/networks", code: "D-26", title: "Networks", text: "Robinhood Chain live, Elysium soon." },
             ]}
           />
         </Sec>
@@ -185,7 +195,12 @@ export const DOCS: Doc[] = [
           <P>The app calls one endpoint. You can call it too. It is a plain GET with no key.</P>
           <Code code="D-02" title="REQUEST AND RESPONSE" text={TOKEN_SAMPLE} lang="JSON · shortened" />
         </Sec>
-        <Sec id="read" n="03" title="Reading the result">
+        <Sec id="widget" n="03" title="On your own page">
+          <P>A wallet, a bot page or a launch site can show the same check in a frame. Add amount to show a quote from USDG too.</P>
+          <Code code="D-02" title="WIDGET" text={WIDGET_SAMPLE} lang="HTML" />
+          <P>The widget only reads. It has no sign-in and no button that acts; its one link opens the full check on Corbel.</P>
+        </Sec>
+        <Sec id="read" n="04" title="Reading the result">
           <DTable
             code="D-02" title="RESULT STATES" cols={["Mark", "Means", "What to do"]}
             rows={[
@@ -209,6 +224,7 @@ export const DOCS: Doc[] = [
     sections: [
       { id: "seven", title: "Seven checks" },
       { id: "how", title: "How they run" },
+      { id: "onchain", title: "Read a check from a contract" },
       { id: "limits", title: "What a clean report does not tell you" },
     ],
     body: () => (
@@ -238,7 +254,29 @@ export const DOCS: Doc[] = [
           />
           <P>The browser never calls the chain. It asks <code>/api/token</code>, which reads the chain and answers once.</P>
         </Sec>
-        <Sec id="limits" n="03" title="What a clean report does not tell you">
+        <Sec id="onchain" n="03" title="Read a check from a contract">
+          <P>
+            Corbel signs a check result and anyone can post it to CorbelVerdicts at <code>{VERDICTS.address}</code> on Robinhood Chain. A contract or an agent then reads it in one call before it buys. The contract refuses a record signed by another key, changed in any field, or older than the one it holds.
+          </P>
+          <DTable
+            code="C-03" title="ONE RECORD" cols={["Field", "Meaning"]} mono={[0]}
+            rows={[
+              ["score", "The Corbel score, 0 to 90, the same number the check page shows."],
+              ["result", "1 pass, 2 warn, 3 fail. Fail when any check failed; warn when any warned or could not run."],
+              ["failed", "One bit per failed check: honeypot 1, tax 2, exit 4, owner 8, liquidity 16, creator 64, failed sells 128, simulation and real blocks disagree 256."],
+              ["checkedBlock", "The block the checks were read at."],
+              ["issuedAt", "When Corbel signed it, in seconds."],
+            ]}
+          />
+          <Code code="C-04" title="READ IT" text={VERDICTS_READ} lang="Solidity" />
+          <Code code="C-05" title="GET A SIGNED RECORD TO POST" text={`GET ${BASE}/api/verdict/signed?token=0x…
+
+→ { score, result, failed, checkedBlock, issuedAt, v, r, s }
+
+postVerdict(token, score, result, failed, checkedBlock, issuedAt, v, r, s)`} lang="HTTP" />
+          <P>In the app, the check page shows what the contract holds for a token and a button that posts today&apos;s check from your own wallet.</P>
+        </Sec>
+        <Sec id="limits" n="04" title="What a clean report does not tell you">
           <Callout tone="risk" title="READ THIS">
             A clean check is not a guarantee. It reads the chain; it can&apos;t read intent. An owner can change a contract after you check it, if the contract allows it. The simulation runs against the current block, and the next block can differ.
           </Callout>
@@ -449,11 +487,12 @@ export const DOCS: Doc[] = [
     group: "Layers",
     code: "D-12",
     title: "Earn: pool fees",
-    lede: "What an LP kept in each pool over the last 30 days, after the price move took its share back, and a page for every pool.",
+    lede: "Every pool on Robinhood Chain ranked by what a liquidity provider kept after the price move, a planner for your own deposit, and your own positions read from the chain.",
     sections: [
       { id: "table", title: "The pools table" },
-      { id: "sorts", title: "Three ways to sort" },
-      { id: "page", title: "A pool's own page" },
+      { id: "sorts", title: "Sorts and filters" },
+      { id: "page", title: "Planner, charts and calculator" },
+      { id: "positions", title: "Your LP positions" },
       { id: "math", title: "The math" },
       { id: "source", title: "Where the days come from" },
     ],
@@ -463,26 +502,29 @@ export const DOCS: Doc[] = [
           <DTable
             code="E-01" title="COLUMNS" cols={["Column", "Meaning"]}
             rows={[
-              ["Last 30 days after fees", "A curve of what an LP kept, day after day: fees earned minus what the price move took back."],
-              ["Paid", "Days that ended ahead after fees, out of the days recorded, with a bar per day."],
-              ["Fees back", "How many days of average fees pay back the window's whole price-move loss."],
-              ["Now", "The fee yield of the last day, as a yearly rate."],
-              ["Avg APR", "The average daily fee yield over the window, as a yearly rate."],
+              ["Kept after move", "Fees minus the loss against simply holding, full range, on the last confirmed day, with the range of recent days under it."],
+              ["Fees, 24h", "What the pool paid its providers over the last day, and how many swaps paid it."],
+              ["Rate now", "The last day's fees as a yearly rate on the pool's depth."],
+              ["Volume / depth", "How many times the pool's depth traded in the day."],
+              ["Depth", "The dollars in the pool now. Lending rows show USDG supplied and how much is lent out."],
             ]}
             foot={<span>The past, read from each pool&apos;s own events. Not a promise</span>}
           />
         </Sec>
-        <Sec id="sorts" n="02" title="Three ways to sort">
-          <P>Highest APR puts the pools that paid most first. Steadiest puts first the pools whose days varied least. Fees back soonest puts first the pools that recover a price move fastest.</P>
+        <Sec id="sorts" n="02" title="Sorts and filters">
+          <P>Sort by Kept after move, Fees, Rate now, Volume / depth or Depth. Filter to Stock tokens, Tokens, Lend USDG or Solid only, or search a token. The three cards above the table name the pool that kept the most, the highest rate among deep pools and the busiest pool for its size.</P>
         </Sec>
-        <Sec id="page" n="03" title="A pool's own page">
-          <P>Click a pool&apos;s name, or Day by day in the side panel. The page shows the record (kept, days paid, average APR, fees in the window, fees back, steadiness), the curve with fee bars and a red mark on days the price move took more than the fees, and a table of every day: swaps, volume, fees, fee yield, price-move cost and what was kept.</P>
-          <P>The calculator on the right replays the window for an amount you pick: fees earned, what the move took, what was left, and your share of the pool.</P>
+        <Sec id="page" n="03" title="Planner, charts and calculator">
+          <P>Pick a row, a card or a tile on the pool map and the planner on the right opens on that pool: your amount, the days, the pool volume against the last day and the token&apos;s price at the end give what you end with, against your deposit and against holding. Record shows the pool&apos;s confirmed days. Deposit opens the pool&apos;s own page.</P>
+          <P>What $1,000 kept, day by day takes one pool apart: fees paid build up above the line, what price moves took builds up below, the white line is what was left, with a bar per day under it. The pool map shows every pool as a tile sized by fees a day and coloured by what a provider kept. What you keep draws the end value at every price move, the pool with its fees against holding, and the same deposit step by step.</P>
         </Sec>
-        <Sec id="math" n="04" title="The math">
+        <Sec id="positions" n="04" title="Your LP positions">
+          <P>Paste any address, or link your wallet. LP tokens in the listed v2 pools are read by balance; range positions in the listed v3 pools are read from the position manager, newest first. Each is valued at the pool now, with its share of the last day&apos;s fees. A v3 range earns only while the price is inside it, and its fees wait in the position until collected. Nothing is signed.</P>
+        </Sec>
+        <Sec id="math" n="05" title="The math">
           <Code code="E-02" title="FORMULAS" lang="Constant-product pools (V2)" text={EARN_MATH} />
         </Sec>
-        <Sec id="source" n="05" title="Where the days come from">
+        <Sec id="source" n="06" title="Where the days come from">
           <P>Each pool&apos;s swaps and reserve updates are read from the chain and summed per day. A day with no swap leaves no event, so its reserves are carried from the day before and its fees are zero; that is what happened in the pool.</P>
           <Callout tone="risk">Fees are not guaranteed. Volume can stop and a pool can be drained. Check the token before you provide liquidity. Deposits open with Corbel One.</Callout>
         </Sec>
@@ -906,19 +948,19 @@ export const DOCS: Doc[] = [
     group: "Start",
     code: "D-26",
     title: "Networks",
-    lede: "Corbel runs on Robinhood Chain today. Elysium is next.",
+    lede: "Corbel runs on Robinhood Chain. Elysium comes next, with every tool on it.",
     sections: [
-      { id: "live", title: "Live" },
-      { id: "next", title: "Next" },
+      { id: "live", title: "Robinhood Chain" },
+      { id: "next", title: "Elysium" },
     ],
     body: () => (
       <>
-        <Sec id="live" n="01" title="Live">
+        <Sec id="live" n="01" title="Robinhood Chain">
           <Facts rows={[["Robinhood Chain", `Mainnet, chain id ${FACTS.chainId.value}. Every tool.`]]} />
         </Sec>
-        <Sec id="next" n="02" title="Next">
-          <Facts rows={[["Elysium", "A Layer 2 for Hyperliquid, gas in HYPE. Check, Radar and swaps first; Predict and agent mandates after their contracts are deployed there. Stock tokens stay on Robinhood Chain."]]} />
-          <P>The network switcher in the header lists both. Elysium shows as soon until it opens.</P>
+        <Sec id="next" n="02" title="Elysium">
+          <Facts rows={[["Elysium", "Mainnet, chain id 99901. A Layer 2 for Hyperliquid, gas in HYPE."], ["When", "Soon: one switch in the header moves every Corbel tool to Elysium."]]} />
+          <P>Stock tokens stay on Robinhood Chain; Predict and agent mandates come to Elysium after their contracts are deployed there.</P>
         </Sec>
       </>
     ),
@@ -992,6 +1034,7 @@ export const DOCS: Doc[] = [
               ["trade_guard", "token, side, amount, policy", "Allow or deny one trade under the owner's policy, rule by rule. Trade only on allow."],
               ["trust_check", "query", "Seven checks on a token: an address or a ticker."],
               ["quote", "from, to, amount", "Simulates a swap on every route at the latest block."],
+              ["swap_plan", "from, to, amount, wallet", "The approvals still needed and the swap, run as if signed, returned unsigned for the agent's own wallet to sign."],
               ["radar", "limit (1 to 50)", "Newest pools with launcher count and drained state."],
               ["mandate_scenarios", "none", "Lists the attacks for the mandate lab."],
               ["mandate_try", "scenario", "Runs one attack against a real mandate in a simulation."],
@@ -1033,5 +1076,7 @@ export const DOCS: Doc[] = [
   },
 ];
 
-export const GROUPS = ["Start", "Layers", "Reference", "Safety"] as const;
+// a docs page per app tool, grouped by area, after the layers (components/docs/toolPages.tsx)
+DOCS.push(...TOOL_DOCS);
+export const GROUPS: readonly string[] = ["Start", ...TOOL_GROUPS, "Layers", "Reference", "Safety"];
 export const docBySlug = (slug: string) => DOCS.find((d) => d.slug === slug);

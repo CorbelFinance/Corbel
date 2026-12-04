@@ -11,7 +11,8 @@ export function GET() {
   const site = `https://${BRAND.domains.site}`;
   const paid = Object.entries(TOOLS)
     .map(([id, t]) => `- [${id}](${site}/api/x402/${id}): ${t.what} ${t.method}, $${PRICES[id]} USDG a call.`)
-    .join("\n");
+    .join("\n") +
+    "\n- Holders of $CORBEL pay less (10-40% by tier, never under $0.004 a call): add ?payer=<wallet> to the first call and the 402 quotes that wallet's price.";
   const body = `# ${BRAND.name}
 
 > ${BRAND.description} Corbel reads the chain and simulates; it never asks for a key, never signs and never holds funds.
@@ -27,6 +28,8 @@ Robinhood Chain, chain id 4663. Every answer says which block it was read at.
 ## Pay per call (x402)
 
 No account and no API key. Call a tool without payment to get HTTP 402 with the price and what to sign (USDG ReceiveWithAuthorization, scheme "exact", network ${NETWORK}, asset ${USDG}). Sign it, send it base64 in the X-PAYMENT header, and the answer comes once the payment is in a block. A tool that fails is never charged.
+
+No signature per call: send the header Authorization: Bearer cm_... (a Corbel key, made in AI & GPUs, Credits) instead of X-PAYMENT. The same price comes out of the key owner's Credits, within the daily cap set on the key.
 
 - [Price list](${site}/api/x402): every paid tool, its price and how to call it.
 ${paid}

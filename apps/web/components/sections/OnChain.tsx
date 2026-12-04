@@ -48,7 +48,7 @@ export function OnChain() {
     const set = (i: number, v: string | null, sub?: string) => !off && setNums((s) => s.map((x, j) => (j === i ? { ...x, v, ...(sub ? { sub } : {}) } : x)));
     void get<{ counts?: { day: number } }>("/api/pads/brief").then((j) => set(0, j?.counts ? n0(j.counts.day) : "—"));
     void get<{ totals?: { stocks: number; venues: number } }>("/api/stockmarket").then((j) => set(1, j?.totals ? n0(j.totals.stocks) : "—", j?.totals ? `stock tokens on ${j.totals.venues} venues` : undefined));
-    void get<{ totals?: { runs: number; stopped: number } | null }>("/api/mandate?log").then((j) => set(2, j?.totals ? n0(j.totals.runs) : "—", j?.totals ? `decisions, ${j.totals.stopped} stopped by a rule` : undefined));
+    void get<{ totals?: { runs: number; stopped: number } | null }>("/api/mandate?log&auto=1").then((j) => set(2, j?.totals ? n0(j.totals.runs) : "—", j?.totals ? `decisions, ${j.totals.stopped} stopped by a rule` : undefined));
     void get<{ rows?: unknown[] }>("/api/earn").then((j) => set(3, j?.rows ? n0(j.rows.length) : "—"));
     return () => {
       off = true;

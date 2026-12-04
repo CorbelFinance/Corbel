@@ -8,13 +8,16 @@
  *  - Share link: the card the viewer will see, with the address masked and the expiry counting down.
  * Plus, for any of them, a few busy wallets from the chain's largest recent swaps to try it on.
  */
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { InDesk } from "./WalletPick";
 
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /** Real addresses behind the largest recent swaps, to try a tool on. */
 export function TryWallets({ onPick }: { onPick: (a: string) => void }) {
+  // inside the Wallet desk its own bar already offers the busy wallets
+  const desk = useContext(InDesk);
   const [rows, setRows] = useState<{ who: string; usd: number; symbol: string }[]>([]);
   useEffect(() => {
     let off = false;
@@ -30,7 +33,7 @@ export function TryWallets({ onPick }: { onPick: (a: string) => void }) {
       off = true;
     };
   }, []);
-  if (!rows.length) return null;
+  if (desk || !rows.length) return null;
   return (
     <div className="mx-5 mt-3 flex flex-wrap items-center gap-2 text-[12px]">
       <span className="text-muted">Try a busy wallet:</span>

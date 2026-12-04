@@ -30,6 +30,8 @@ export function GaslessDesk() {
     }
   };
   const b = done?.after ?? s?.balances;
+  // the test-fork desk is for the local chain only: on the live site (fork off) the wallet version above is the tool
+  if (s?.mode === "off") return null;
   return (
     <div className="space-y-1.5">
       <section className="overflow-hidden rounded-lg border border-[#242424] bg-[#141414]">
@@ -38,9 +40,7 @@ export function GaslessDesk() {
           <span className="rounded-md bg-[#c9a441]/15 px-2 py-0.5 text-[12px] text-[#e0c46a]">Test fork: no real money</span>
           {s?.contract && <span className="ml-auto font-mono text-[12px] text-muted">{`contract ${short(s.contract)}`}</span>}
         </header>
-        {s?.mode === "off" ? (
-          <p className="px-4 py-6 text-[13px] text-muted">{s.error}</p>
-        ) : (
+        {(
           <div className="grid gap-px bg-[#242424] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
             <div className="space-y-4 bg-[#141414] p-4">
               <p className="text-[13px] text-muted">{`A test wallet ${s?.wallet ? short(s.wallet) : ""} holds USDG and exactly 0 ETH. It signs a USDG permit and a swap intent; the relayer submits both and pays the gas, earning ${s?.fee ?? "…"} USDG.`}</p>

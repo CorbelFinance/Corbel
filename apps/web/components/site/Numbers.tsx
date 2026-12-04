@@ -99,11 +99,11 @@ export function Numbers() {
     let off = false;
     const put = (p: Partial<Data>) => !off && setD((x) => ({ ...x, ...p }));
     void Promise.resolve().then(() => put({ now: Math.floor(Date.now() / 1000) }));
-    void get<Launches>("/api/launches").then((j) => j && put({ launches: j }));
+    void get<Launches>("/api/launches?auto=1").then((j) => j && put({ launches: j }));
     void get<Trend>("/api/trending").then((j) => j?.rows && put({ trend: j }));
     void get<{ rows: Whale[] }>("/api/whales").then((j) => put({ whales: j?.rows ?? [] }));
     void get<{ markets: Market[] }>("/api/predict").then((j) => put({ markets: j?.markets ?? [] }));
-    void get<{ entries: Entry[] }>("/api/mandate?log").then((j) => put({ log: j?.entries ?? [] }));
+    void get<{ entries: Entry[] }>("/api/mandate?log&auto=1").then((j) => put({ log: j?.entries ?? [] }));
     void get<{ rows: ModelRow[] }>("/api/compute?what=models").then((j) => j?.rows && put({ models: j.rows }));
     return () => {
       off = true;

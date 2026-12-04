@@ -21,7 +21,6 @@ const SECTIONS = [
 ] as const;
 
 const USE = [
-  ["Top-up bonus", "More Credits for every dollar", `Top up Credits in USDG and your tier adds a bonus on top: ${AI_ACCESS.tiers.map((t) => `${t.name} +${pct(t.topUpBonus)}`).join(", ")}. Set by what you held through the week.`, "/app/ai/credits", "Open Credits"],
   ["Lower prices", "Less markup on everything", `Models, pictures, video and GPU time cost list price plus a markup that falls with your tier: ${pct(CREDITS_MARKUP)} without one, ${AI_ACCESS.tiers.filter((t) => t.markup < CREDITS_MARKUP).map((t) => (t.markup ? `${t.name} ${pct(t.markup)}` : `${t.name} none`)).join(", ")}.`, "/app/ai/models", "See the prices"],
   ["Fee Burn", "Fees that burn by contract", "A tenth of every new trading fee buys $CORBEL and burns it, up to once an hour, until 24 December. No owner, no withdraw.", "https://robinhoodchain.blockscout.com/address/0x8e649485F2800Ec9CB8f1382C6B27c5Cb7782F98", "Open the contract"],
 ] as const;
@@ -93,7 +92,7 @@ export default function Token() {
             <p className="mt-2 font-display text-2xl tracking-tight text-text">No coins needed</p>
             <p className="mt-3 text-[14px] leading-relaxed text-muted">Sign in with your wallet: one message, no gas.</p>
             <ul className="mt-3 space-y-1 font-mono text-[12.5px] text-muted">
-              <li>25 chat messages a day · 3 images · 1 video</li>
+              <li>No free AI: every model is paid from Credits</li>
               <li>Before you sign and the drain alarm on 1 wallet</li>
               <li>{`Credits at ${pct(CREDITS_MARKUP)} over list price`}</li>
             </ul>
@@ -104,9 +103,8 @@ export default function Token() {
               <p className="mt-2 font-display text-2xl tracking-tight text-text">{`From ${t.minCoins.toLocaleString("en-US")} $CORBEL`}</p>
               <p className="mt-3 text-[14px] leading-relaxed text-muted">{t.models}</p>
               <ul className="mt-3 space-y-1 font-mono text-[12.5px] text-muted">
-                <li>{`${t.text} chat messages a day · ${t.image} images · ${t.video} videos`}</li>
+                <li>{`${t.text} free chat messages a day · ${t.image} free pictures · $${t.credit.toFixed(2)} credit a day for paid models`}</li>
                 <li>{t.markup ? `Credits at ${+(t.markup * 100).toFixed(1)}% over list price` : "Credits at list price, no markup"}</li>
-                <li>{`+${Math.round(t.topUpBonus * 100)}% on every Credits top-up`}</li>
                 <li>{`Drain alarm on ${t.drain === null ? "any number of" : t.drain} wallets`}</li>
                 <li>{t.gpuMinutes ? `${t.gpuMinutes} free GPU minutes a day` : "No free GPU time"}</li>
                 <li>{`${t.apiBoost}× API limits · ${t.alerts === null ? "alerts on any number of tokens" : `alerts on ${t.alerts} tokens`}`}</li>

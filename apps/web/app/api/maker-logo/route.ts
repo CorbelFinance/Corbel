@@ -24,8 +24,8 @@ export async function GET(req: Request) {
   try {
     const r = await fetch(`https://www.google.com/s2/favicons?domain=${domain}&sz=128`, { headers: { "user-agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(12_000) });
     const buf = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
-    // a real PNG of some size, not the 16px generic globe
-    if (!buf || buf.length < 400 || buf.subarray(0, 4).toString("hex") !== "89504e47") throw new Error("no icon");
+    // a real PNG at least 24 px wide, not the 16 px generic globe (a flat icon can be a small file)
+    if (!buf || buf.length < 100 || buf.subarray(0, 4).toString("hex") !== "89504e47" || buf.readUInt32BE(16) < 24) throw new Error("no icon");
     mkdirSync(DIR, { recursive: true });
     writeFileSync(file, buf);
     return new Response(buf, { headers });

@@ -46,6 +46,9 @@ export async function GET(req: Request) {
       tier: tier ? { id: tier.id, name: tier.name, minCoins: tier.minCoins } : null,
       next: next ? { id: next.id, name: next.name, minCoins: next.minCoins, missing: Math.max(0, next.minCoins - counted) } : null,
       tiers: tiers.map((t) => ({ id: t.id, name: t.name, minCoins: t.minCoins, markup: t.markup, gpuMinutes: t.gpuMinutes, apiBoost: t.apiBoost, alerts: t.alerts, extra: t.extra })),
+      // paper league podiums this wallet won, newest first, and a prize tier it holds now
+      badges: await import("@/lib/paperLeague").then((m) => m.badgesOf(a)).catch(() => []),
+      boost: await import("@/lib/tiers").then((m) => m.boostOf(a)).then((t) => (t ? { id: t.id, name: t.name } : null)).catch(() => null),
       // coins this wallet spent on Corbel and that were burned: none until Credits open
       burned: 0,
     });

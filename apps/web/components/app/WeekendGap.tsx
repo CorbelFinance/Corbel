@@ -9,15 +9,16 @@ import { useEffect, useState } from "react";
 import { cx } from "@corbel/ui";
 import { fmtPx } from "./Candles";
 import { TokenAvatar } from "./TokenAvatar";
-import { Idle, Instrument, Led } from "./kit";
+import { Idle } from "./kit";
+import { Panel } from "./stocks/Workspace";
 
-type Row = { token: string; symbol: string; name: string; chain: number; liquidity: number | null; pool?: "v2" | "v4"; base: string; close: number | null; closeAt: number | null; last: number | null; gap: number | null };
+type Row = { token: string; symbol: string; name: string; chain: number; mult?: number; liquidity: number | null; deep?: boolean | null; pool?: "v2" | "v4"; base: string; close: number | null; closeAt: number | null; last: number | null; gap: number | null };
 /** Below this a pool's price is a signal, not a size you can trade. */
 const THIN = 1000;
 /** A gap past this on a pool whose depth is not read is the pool being off, not the stock drifting. */
 const WILD = 0.25;
 /** The gap means something only where the pool can carry a trade. */
-const real = (r: Row) => r.gap !== null && r.close !== null && (r.liquidity !== null ? r.liquidity >= THIN : Math.abs(r.gap) <= WILD);
+const real = (r: Row) => r.gap !== null && r.close !== null && (r.deep != null ? r.deep : r.liquidity !== null ? r.liquidity >= THIN : Math.abs(r.gap) <= WILD);
 const usd = (v: number) => (v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(v < 10 ? 2 : 0)}`);
 
 /** US regular session in UTC (Mon–Fri, 14:30–21:00 in winter, 13:30–20:00 in summer). Holidays are not modelled. */
@@ -64,29 +65,27 @@ export function WeekendGap() {
   const off = rows?.filter((r) => !real(r)) ?? [];
   const widest = [...deep].sort((a, b) => Math.abs(b.gap!) - Math.abs(a.gap!))[0];
 
+  const maxGap = Math.max(...shown.map((r) => Math.abs(r.gap ?? 0)), 0.001);
   return (
-    <Instrument
-      code="K-05"
+    <Panel
       title="Weekend gap"
-      busy={state === "loading" || state === "warming"}
-      status={<Led tone={state === "ok" ? "on" : state === "error" ? "bad" : "off"} live={state === "ok"} label={now ? session(now) : "…"} />}
+      note={now ? session(now) : "…"}
+      flush
       foot={
-        <>
-          <span>Chain = the pool&apos;s mid price from its reserves · Close = last regular session, {src || "public chart data"}</span>
+        <span className="flex flex-wrap justify-between gap-2">
+          <span>Chain = the pool&apos;s mid price per share (the token&apos;s dividend multiplier taken out, from 3 Dec 2026) · Close = last regular session, {src || "public chart data"}</span>
           <span>Holidays not modelled</span>
-        </>
+        </span>
       }
     >
-      {state === "error" && <p className="bg-flesh-deep/50 px-4 py-3 text-sm text-text">The gap could not be read right now.</p>}
+      {state === "error" && <p className="mx-4 mb-3 rounded-lg bg-flesh/10 px-3 py-2 text-[13px] text-text">The gap could not be read right now.</p>}
       {!rows && state !== "error" && <Idle className="min-h-48">{state === "warming" ? "Reading pool prices and last closes. The first read takes a minute." : "Reading…"}</Idle>}
       {rows && (
         <>
-          {rows.every((r) => r.close === null) && (
-            <p className="border-b border-line bg-flesh-deep/30 px-4 py-2.5 text-[14px] text-text">Last closes could not be read right now. Chain prices are live; the gap returns with the next read.</p>
-          )}
+          {rows.every((r) => r.close === null) && <p className="mx-4 mb-3 rounded-lg bg-flesh/10 px-3 py-2 text-[13px] text-text">Last closes could not be read right now. Chain prices are live; the gap returns with the next read.</p>}
           {widest && (
-            <p className="border-b border-line px-4 py-3 text-[14px] text-text">
-              Widest gap with real depth: <b className="font-mono font-medium">{widest.symbol}</b> trades{" "}
+            <p className="px-4 pb-3 text-[12.5px] text-muted">
+              Widest gap with real depth: <b className="font-mono font-medium text-text">{widest.symbol}</b> trades{" "}
               <b className={cx("font-mono font-medium", widest.gap! >= 0 ? "text-leaf" : "text-flesh")}>
                 {widest.gap! >= 0 ? "+" : ""}
                 {(widest.gap! * 100).toFixed(2)}%
@@ -95,44 +94,58 @@ export function WeekendGap() {
             </p>
           )}
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] border-collapse text-left text-sm">
+            <table className="stx-table min-w-[720px]">
               <caption className="sr-only">Issuer stock tokens: chain price against the last close</caption>
               <thead>
-                <tr className="border-b border-line">
-                  {["Token", "Last close", "On chain now", "Gap", "Pool", ""].map((h, i) => (
-                    <th key={i} scope="col" className="px-4 py-3 font-medium text-[13px] font-normal uppercase tracking-[0.08em] text-muted">
-                      {h}
-                    </th>
-                  ))}
+                <tr>
+                  <th scope="col">Token</th>
+                  <th scope="col" className="num">Last close</th>
+                  <th scope="col" className="num">On chain now</th>
+                  <th scope="col">Gap</th>
+                  <th scope="col" className="num">Pool</th>
+                  <th scope="col">
+                    <span className="sr-only">Chart</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {shown.map((r) => {
                   const thin = r.liquidity !== null && r.liquidity < THIN;
                   return (
-                    <tr key={r.token} className="irow border-b border-line last:border-0">
-                      <th scope="row" className="px-4 py-2.5 font-normal">
-                        <span className="flex items-center gap-3">
-                          <TokenAvatar address={r.token} symbol={r.symbol} stock size={30} />
-                          <span>
-                            <span className="font-mono text-leaf">{r.symbol}</span> <span className="text-muted">{r.name}</span>
+                    <tr key={r.token}>
+                      <th scope="row">
+                        <span className="flex items-center gap-2.5">
+                          <TokenAvatar address={r.token} symbol={r.symbol} stock size={24} />
+                          <span className="min-w-0">
+                            <span className="block font-mono text-[12.5px] font-semibold text-text">{r.symbol}</span>
+                            <span className="block truncate text-[11.5px] text-(--stx-dim)">{r.name}</span>
                           </span>
                         </span>
                       </th>
-                      <td className="px-4 py-2.5 font-mono text-[13px] text-text">
+                      <td className="num text-muted">
                         {r.close !== null ? `$${fmtPx(r.close)}` : "—"}
-                        {r.closeAt && <span className="block text-[13px] text-muted">{new Date(r.closeAt * 1000).toUTCString().slice(0, 11)}</span>}
+                        {r.closeAt && <span className="block text-[11px] text-(--stx-dim)">{new Date(r.closeAt * 1000).toUTCString().slice(0, 11)}</span>}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-[13px] text-text">${fmtPx(r.chain)}</td>
-                      <td className={cx("px-4 py-2.5 font-mono text-sm", r.gap === null ? "text-muted" : thin ? "text-muted" : r.gap >= 0 ? "text-leaf" : "text-flesh")}>
-                        {r.gap === null ? "—" : `${r.gap >= 0 ? "+" : ""}${(r.gap * 100).toFixed(2)}%`}
+                      <td className="num text-text">${fmtPx(r.chain)}</td>
+                      <td>
+                        {r.gap === null ? (
+                          <span className="text-(--stx-dim)">—</span>
+                        ) : (
+                          <span className="flex items-center gap-3">
+                            <span className="relative h-[5px] w-24 shrink-0 rounded-full bg-[#15181d]">
+                              <span aria-hidden className="absolute top-[-3px] left-1/2 h-[11px] w-px bg-white/20" />
+                              <span className={cx("absolute top-0 h-full rounded-full", thin ? "bg-[#3a4049]" : r.gap >= 0 ? "left-1/2 bg-leaf" : "right-1/2 bg-flesh", r.gap >= 0 ? "left-1/2" : "right-1/2")} style={{ width: `${(Math.abs(r.gap) / maxGap) * 50}%` }} />
+                            </span>
+                            <span className={cx("font-mono text-[12.5px] tabular-nums", thin ? "text-muted" : r.gap >= 0 ? "text-leaf" : "text-flesh")}>{`${r.gap >= 0 ? "+" : ""}${(r.gap * 100).toFixed(2)}%`}</span>
+                          </span>
+                        )}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-[13px]">
-                        {r.liquidity === null ? <span className="text-muted">v4 · depth not read</span> : <span className={thin ? "text-flesh" : "text-text"}>{usd(r.liquidity)}</span>}
-                        {thin && <span className="block text-[13px] uppercase tracking-[0.08em] text-muted">thin: a signal, not a size</span>}
+                      <td className="num">
+                        {r.liquidity === null ? <span className="text-(--stx-dim)">{r.deep ? "v4 · takes $1K" : "v4 · depth not read"}</span> : <span className={thin ? "text-flesh" : "text-text"}>{usd(r.liquidity)}</span>}
+                        {thin && <span className="block text-[11px] text-(--stx-dim)">thin: a signal, not a size</span>}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                        <Link href={`/app/trade/terminal?token=${r.token}`} className="font-medium text-[13px] uppercase tracking-[0.08em] text-ui underline decoration-ui/30 underline-offset-4 hover:decoration-ui">
+                      <td className="whitespace-nowrap text-right">
+                        <Link href={`/app/trade/terminal?token=${r.token}`} className="text-[12px] text-muted hover:text-text">
                           Chart →
                         </Link>
                       </td>
@@ -143,7 +156,7 @@ export function WeekendGap() {
             </table>
           </div>
           {off.length > 0 && (
-            <p className="border-t border-line px-4 py-3 text-[14px] text-muted">
+            <p className="border-t border-(--stx-line) px-4 py-3 text-[12px] text-muted">
               <span className="text-text">{off.length} more</span> trade in pools too thin to price against the close:{" "}
               {off.map((r, i) => (
                 <span key={r.token}>
@@ -158,6 +171,6 @@ export function WeekendGap() {
           )}
         </>
       )}
-    </Instrument>
+    </Panel>
   );
 }

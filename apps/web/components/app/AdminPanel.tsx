@@ -23,6 +23,7 @@ type A = {
   earn: { pair: string; symbol: string; liquidity: number; days: number }[];
   stats: Stats | null;
   signups: Signups;
+  review?: Review[];
   rewards: { week: string; signedIn: number; signedInNoPoints: number; wallets: number; people: number; refused: Record<string, number>; problems: { wallet: string; issue: string }[] } | null;
   support: Inbox;
   limits: LimitRow[];
@@ -76,7 +77,39 @@ function GrantDesk() {
 }
 
 /** The reward week reconciled: who signed in, who earned, what was refused and why, and any wallet whose points went missing. */
-function RewardsAudit({ r }: { r: A["rewards"] }) {
+type Review = { rank: number; wallet: string; pts: number; actions: number; caps: number; browsers: string[]; scripted: boolean; shared: { wallet: string; kind: string; day: string }[]; explorer: string };
+
+/** The board's top wallets as evidence for a person to judge: nothing here changes points. */
+function BoardReview({ rows }: { rows: Review[] }) {
+  if (!rows.length) return null;
+  const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line">
+      <table className="w-full min-w-[860px] text-left text-[12.5px]">
+        <thead className="text-muted">
+          <tr className="border-b border-line">
+            {["#", "Wallet", "Points", "Refused at a limit", "Browser at sign-in", "Shares an IP or device with", "Gas paid by"].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}
+          </tr>
+        </thead>
+        <tbody className="font-mono text-text">
+          {rows.map((r) => (
+            <tr key={r.wallet} className="border-b border-line/60 align-top">
+              <td className="px-3 py-2">{r.rank}</td>
+              <td className="px-3 py-2">{short(r.wallet)}</td>
+              <td className="px-3 py-2">{`${r.pts} in ${r.actions}`}</td>
+              <td className="px-3 py-2">{r.caps}</td>
+              <td className={cx("max-w-[260px] px-3 py-2 break-words", r.scripted && "text-flesh")}>{r.browsers.length ? `${r.scripted ? "SCRIPTED · " : ""}${r.browsers[0]}${r.browsers.length > 1 ? ` (+${r.browsers.length - 1})` : ""}` : "not recorded yet"}</td>
+              <td className={cx("px-3 py-2", r.shared.length > 0 && "text-flesh")}>{r.shared.length ? r.shared.map((x) => `${short(x.wallet)} ${x.kind} ${x.day.slice(5)}`).join(", ") : "nobody"}</td>
+              <td className="px-3 py-2"><a href={r.explorer} target="_blank" rel="noreferrer" className="text-leaf underline">explorer</a></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function RewardsAudit({ r, rows }: { r: A["rewards"]; rows?: Review[] }) {
   if (!r) return <p className="text-[14px] text-muted">The points store is not open.</p>;
   const cells: [string, number][] = [["Signed in this week", r.signedIn], ["Signed in, no points yet", r.signedInNoPoints], ["Wallets with points", r.wallets], ["People on the board", r.people]];
   return (
@@ -90,6 +123,7 @@ function RewardsAudit({ r }: { r: A["rewards"] }) {
         ))}
       </div>
       <p className="font-mono text-[12.5px] text-muted">{`Week ${r.week} · refused: ${Object.entries(r.refused).map(([k, v]) => `${k} ${v}`).join(" · ") || "none"}`}</p>
+      <BoardReview rows={rows ?? []} />
       <GrantDesk />
       <div className={cx("rounded-xl border p-4", r.problems.length ? "border-flesh/50" : "border-leaf/40")}>
         <p className={cx("text-[14px] font-semibold", r.problems.length ? "text-flesh" : "text-leaf")}>{r.problems.length ? `${r.problems.length} wallets need a look` : "No lost points: every counted action is stored and every earner is on the board."}</p>
@@ -179,7 +213,7 @@ export function AdminPanel() {
     return (
       <div className="space-y-4">
         {tabs}
-        {tab === "people" ? <AdminPeople s={d.stats} /> : tab === "signins" ? <AdminSignups s={d.signups} /> : tab === "rewards" ? <RewardsAudit r={d.rewards} /> : tab === "support" ? <AdminInbox s={d.support} onChanged={() => void load()} /> : <AdminLimits rows={d.limits} onSaved={() => void load()} />}
+        {tab === "people" ? <AdminPeople s={d.stats} /> : tab === "signins" ? <AdminSignups s={d.signups} /> : tab === "rewards" ? <RewardsAudit r={d.rewards} rows={d.review} /> : tab === "support" ? <AdminInbox s={d.support} onChanged={() => void load()} /> : <AdminLimits rows={d.limits} onSaved={() => void load()} />}
       </div>
     );
 

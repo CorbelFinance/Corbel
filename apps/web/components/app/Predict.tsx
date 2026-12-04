@@ -13,7 +13,7 @@ import { fmtPx } from "./Candles";
 import { Idle, Instrument, Led, Readout, Seg } from "./kit";
 
 type Pool = { token: string; symbol: string; base: string; liquidity: number; volume: number };
-type Gap = { token: string; symbol: string; name: string; chain: number; liquidity: number | null; close: number | null; gap: number | null };
+type Gap = { token: string; symbol: string; name: string; chain: number; liquidity: number | null; deep?: boolean | null; close: number | null; gap: number | null };
 const usd = (v: number) => (v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(v < 10 ? 2 : 0)}`);
 /** Mirrors CorbelPredict: +50% weight at creation falling to 0 at close, 1% of the losing side to the Gap Fund. */
 const EARLY = 0.5;
@@ -164,7 +164,7 @@ export function Predict() {
                 {gaps
                   .filter((g) => g.close !== null)
                   .map((g) => {
-                    const thin = g.liquidity === null || g.liquidity < THIN;
+                    const thin = g.deep != null ? !g.deep : g.liquidity === null || g.liquidity < THIN;
                     return (
                       <li key={g.token} className="grid gap-3 border-b border-line px-4 py-3 last:border-0 sm:grid-cols-[1fr_auto]">
                         <div>

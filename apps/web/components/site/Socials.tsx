@@ -5,6 +5,7 @@
  */
 import { BRAND } from "@corbel/config";
 import { cx } from "@corbel/ui";
+import { TelegramMenu } from "./TelegramMenu";
 
 const ICONS: Record<string, { label: string; d: string; fill?: boolean }> = {
   x: { label: "X", d: "M4 4h4.2L20 20h-4.2L4 4Zm15.5 0-6.6 7.3M10.9 12.9 4.5 20" },
@@ -27,7 +28,10 @@ export function Socials({ className }: { className?: string }) {
         const ic = ICONS[k]!;
         return (
           <li key={k}>
-            {!s[k] ? (
+            {k === "telegram" && s[k] ? (
+              // Telegram has two places: the news channel and the chat; the button opens a choice
+              <TelegramMenu d={ic.d} delay={`${i * 0.6}s`} />
+            ) : !s[k] ? (
               <span
                 role="img"
                 title={`${ic.label}: soon`}

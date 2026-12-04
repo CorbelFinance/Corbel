@@ -46,6 +46,14 @@ const ABILITY_TEXT: Record<string, string> = {
 
 export async function buildReport(client: PublicClient, token: Address, query: string, index?: TrustIndex): Promise<TrustReport> {
   const t0 = Date.now();
+  // where the time goes, logged when a report is slow, so a slow check names its step
+  const laps: [string, number][] = [];
+  let lt0 = t0;
+  const lap = (k: string) => {
+    const n = Date.now();
+    laps.push([k, n - lt0]);
+    lt0 = n;
+  };
   const [read, facts, v2, block, code] = await Promise.all([
     readToken(client, token),
     readContractFacts(client, token),
@@ -54,6 +62,8 @@ export async function buildReport(client: PublicClient, token: Address, query: s
     client.getCode({ address: token }).catch(() => undefined),
   ]);
   if (!read) throw new Error("not-robinhood-chain");
+  // symbol() or decimals() missing because the node failed is not proof of anything: no verdict, the caller says retry
+  if (read.hasCode && read.readFailed && (read.symbol === null || read.decimals === null)) throw new Error("token-read-failed");
   const isToken = read.hasCode && read.symbol !== null && read.decimals !== null;
   // Robinhood stock tokens all run the issuer's proxy: same runtime code. A name that claims the issuer without it is a lookalike.
   const stockIssuer = !!code && code !== "0x" ? ISSUERS[keccak256(code)] : undefined;
@@ -66,7 +76,9 @@ export async function buildReport(client: PublicClient, token: Address, query: s
   const v2Sorted = [...v2.filter((p) => p.base === "WETH").sort(deepest), ...v2.filter((p) => p.base === "USDG").sort(deepest)];
   let v4: V4Pool[] = [];
   const v2Live = v2Sorted.some((p) => p.baseReserve >= THIN_RESERVE[p.base] / 1000n);
+  lap("reads");
   if (isToken && !v2Live) v4 = index?.v4PoolsFor?.(token) ?? (await scanV4(client, token));
+  lap("v4");
   const v4Usable = v4
     .filter((p) => {
       const other = p.key.currency1.toLowerCase() === token.toLowerCase() ? p.key.currency0 : p.key.currency1;
@@ -77,6 +89,7 @@ export async function buildReport(client: PublicClient, token: Address, query: s
   // run on that pool would call a sound token a trap. Depth = the base side the pool's in-range liquidity holds now.
   if (v4Usable.length > 1) {
     const ranked = await rankV4ByDepth(client, token, v4Usable);
+    lap("rank");
     v4Usable.splice(0, v4Usable.length, ...ranked.map((r) => r.pool));
   }
 
@@ -102,6 +115,7 @@ export async function buildReport(client: PublicClient, token: Address, query: s
       if (sim && (sim as SimResult).stage === "ok") break;
     }
   }
+  lap("sim");
   const simR = sim as SimResult | null;
   const wethPair = usedV2 as V2Pool | null;
   const v4Native = usedV4 as V4Pool | null;
@@ -127,7 +141,9 @@ export async function buildReport(client: PublicClient, token: Address, query: s
           : Promise.resolve(null)
       : Promise.resolve(null);
   const lockP = v4Native ? readV4Lock(client, v4Native.id, v4Native.key.hooks, v4Native.block ?? null, block).catch(() => null) : Promise.resolve(null);
+  lap("launcher");
   const [exit, lock] = await Promise.all([exitP, lockP]);
+  lap("exit+lock");
 
   const checks: TrustCheck[] = [];
   const venueText = wethPair ? `V2 ${wethPair.base} pair ${short(wethPair.pair)}` : v4Native ? `v4 ${simR?.base ?? ""} pool ${short(v4Native.id)}`.replace("  ", " ") : null;
@@ -164,7 +180,10 @@ export async function buildReport(client: PublicClient, token: Address, query: s
     const spent = BigInt(simR.amountIn);
     const back = exit.out ?? 0n;
     const share = spent > 0n ? Number((back * 10_000n) / spent) / 10_000 : null;
-    if (exit.out === null)
+    if (exit.out === null && /took too long|timed? ?out|fetch failed|rate|limit|HTTP request failed|rpc:|ECONN|socket|429|50[234]/i.test(exit.reason ?? ""))
+      // the read failed, the sell did not: a slow or busy node is never shown as a verdict on the token (2026-11-30)
+      checks.push({ id: "exit", name: "Exit now", result: "unknown", reason: "The sell back into the pool could not be quoted right now (the chain read timed out). Not a verdict on the token." });
+    else if (exit.out === null)
       checks.push({ id: "exit", name: "Exit now", result: "warn", reason: `${exit.reason ?? "A sell would pay nothing."} Holders can only sell into new buys.`, metric: "0 back", value: { share: 0 } });
     else
       checks.push({
@@ -188,14 +207,19 @@ export async function buildReport(client: PublicClient, token: Address, query: s
     });
 
   // 2. taxes
+  const hookedPool = !!v4Native && v4Native.key.hooks.toLowerCase() !== ZERO;
   if (simR && simR.buyTax !== null) {
     const worst = Math.max(simR.buyTax ?? 0, simR.sellTax ?? 0);
     checks.push({
       id: "tax",
       name: "Buy / sell tax",
       result: simR.sellTax === null ? "warn" : worst < 0.01 ? "pass" : worst < 0.1 ? "warn" : "fail",
-      reason: simR.sellTax === null ? `Buy tax measured; sell could not be measured.` : worst < 0.01 ? "No transfer tax on buy or sell." : "Tokens are taken on transfer.",
-      metric: `${pct(simR.buyTax)} / ${pct(simR.sellTax)}`,
+      // a hooked v4 pool can charge its own fee on every swap: that is not a token tax, but a buyer pays it, so it is said
+      // here (2026-11-30: a 4% hook fee each way read as "0% tax")
+      reason:
+        (simR.sellTax === null ? `Buy tax measured; sell could not be measured.` : worst < 0.01 ? "No transfer tax on buy or sell." : "Tokens are taken on transfer.") +
+        (hookedPool && typeof simR.roundTripLoss === "number" && simR.roundTripLoss >= 0.02 ? ` The pool itself (its hook and fee) costs ${pct(simR.roundTripLoss)} on a buy and sell straight back.` : ""),
+      metric: `${pct(simR.buyTax)} / ${pct(simR.sellTax)}${hookedPool && typeof simR.roundTripLoss === "number" && simR.roundTripLoss >= 0.02 ? ` · pool −${pct(simR.roundTripLoss)} round trip` : ""}`,
       value: { buy: simR.buyTax ?? 0, ...(simR.sellTax === null ? {} : { sell: simR.sellTax }) },
     });
   } else checks.push({ id: "tax", name: "Buy / sell tax", result: "unknown", reason: "Needs a successful simulated buy." });
@@ -340,6 +364,8 @@ export async function buildReport(client: PublicClient, token: Address, query: s
   let waivers: Waivers | undefined;
   const lt = isToken && !issuer && !stockIssued ? (index?.launchTx?.(token) ?? null) : null;
   if (lt && read.totalSupply) waivers = (await readWaivers(client, lt.tx as `0x${string}`, token, read.totalSupply).catch(() => null)) ?? undefined;
+  lap("waivers");
+  if (Date.now() - t0 > 20_000) console.log("[report] slow", token.slice(0, 10), JSON.stringify(Object.fromEntries(laps)));
 
   // every result says where it was read and when; an unknown one is marked partial, never shown as a zero
   const at = Date.now(), bk = block.toString();

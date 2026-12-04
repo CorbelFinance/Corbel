@@ -174,7 +174,7 @@ export function OrderTypes() {
       <Instrument
         code="T-11"
         title="Order types"
-        status={<State on={false} label="CorbelOrders · not deployed" />}
+        status={<State on label="CorbelOrders · on Robinhood Chain" />}
       >
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] border-collapse text-left text-sm">
@@ -223,7 +223,7 @@ export function OrderTypes() {
 export function FillerDesk() {
   return (
     <div className="grid gap-6 xl:grid-cols-[1.3fr_1fr]">
-      <Instrument code="T-21" title="Interface" status={<State on={false} label="Opens at deploy" />}>
+      <Instrument code="T-21" title="Interface" status={<State on label="Deployed on Robinhood Chain" />}>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[520px] border-collapse text-left text-sm">
             <caption className="sr-only">Calls a filler makes</caption>
@@ -264,6 +264,35 @@ export function FillerDesk() {
         </ol>
       </Instrument>
     </div>
+  );
+}
+
+/**
+ * Roadmap "Safety layers on one page": the four things that stand between an agent and your money, each with what
+ * enforces it. Every line is a rule of the mandate contract, not a promise of Corbel's server.
+ */
+export function AgentSafety() {
+  const layers = [
+    ["1", "Its own key", "The agent signs with a key of its own, never yours. You can replace that key at any time.", "Mandate contract"],
+    ["2", "An allow-list", "It trades only on pools you approved, inside the size cap per trade. A trade outside is not made and counts as a violation.", "Mandate contract"],
+    ["3", "A stop switch", "Freeze stops all trading in the same block. Only you can press it, and lowering a limit is never delayed.", "Mandate contract"],
+    ["4", "Your exit, without us", "Funds can only go back to your account. You withdraw by calling the contract yourself, from any explorer, even if this site is down.", "Mandate contract"],
+  ] as const;
+  return (
+    <Instrument code="G-10" title="Safety layers" status={<Led tone="on" label="Four layers, all on chain" />}>
+      <ol className="grid gap-px overflow-hidden rounded-xl bg-line sm:grid-cols-2 xl:grid-cols-4">
+        {layers.map(([n, t, line, by]) => (
+          <li key={n} className="flex flex-col gap-2 bg-[var(--card)] p-4">
+            <span className="flex items-baseline gap-2">
+              <span className="font-mono text-[13px] text-leaf">{n}</span>
+              <span className="text-[15px] text-text">{t}</span>
+            </span>
+            <span className="text-[13.5px] leading-relaxed text-muted">{line}</span>
+            <span className="mt-auto font-mono text-[11.5px] text-muted">{`Enforced by: ${by}`}</span>
+          </li>
+        ))}
+      </ol>
+    </Instrument>
   );
 }
 

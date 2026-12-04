@@ -14,6 +14,11 @@ export const runtime = "nodejs";
 
 async function handle(req: Request) {
   const u = new URL(req.url).searchParams;
+  if ((await import("@/lib/net")).netOf(req) === "elysium") {
+    const { elyRadarBody } = await import("@/lib/elyAdapt");
+    const b = Number(u.get("before") ?? "");
+    return Response.json(await elyRadarBody(u.get("kind"), Number.isFinite(b) && b > 0 ? b : null, Number(u.get("limit") ?? 50) || 50), { headers: { "cache-control": "no-store" } });
+  }
   const kind = u.get("kind");
   const before = Number(u.get("before") ?? "");
   const limit = Number(u.get("limit") ?? 50);
@@ -39,7 +44,8 @@ export async function GET(req: Request) {
   if ("blocked" in g) return g.blocked;
   try {
     const res = await handle(req);
-    if (res.ok) award(req, "radar");
+    // a point for opening the radar, not for the page refreshing itself every minute (auto=1)
+    if (res.ok && new URL(req.url).searchParams.get("auto") !== "1") award(req, "radar");
     return res;
   } finally {
     g.release();

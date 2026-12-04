@@ -16,6 +16,20 @@ const F = ((globalThis as unknown as { __gpuFake?: unknown }).__gpuFake ??= {
 }) as { machines: Map<string, M>; stopped: string[]; price: number; seq: number; notebookUp: boolean; failCreate: string | null; hold: Promise<void> | null };
 
 let G: typeof import("../lib/gpuRent");
+// the provider's price list as the paid list reads it: two cheap cards, one over the cap, one too small
+(globalThis as unknown as { __corbelCompute?: unknown }).__corbelCompute = {
+  models: null,
+  busy: new Set(),
+  gpus: {
+    at: Date.now() + 86_400_000,
+    rows: [
+      { id: "NVIDIA GeForce RTX 4090", name: "RTX 4090", vram: 24, secure: 0.69, community: 0.34, lowest: 0.34 },
+      { id: "NVIDIA A40", name: "A40", vram: 48, secure: 0.44, community: 0.35, lowest: 0.35 },
+      { id: "NVIDIA H100 80GB HBM3", name: "H100 SXM", vram: 80, secure: 2.69, community: 2.39, lowest: 2.39 },
+      { id: "NVIDIA RTX A2000", name: "RTX A2000", vram: 6, secure: 0.12, community: 0.1, lowest: 0.1 },
+    ],
+  },
+};
 beforeAll(async () => {
   process.env.CORBEL_DB = join(mkdtempSync(join(tmpdir(), "gpu-")), "index.db");
   process.env.GPU_ADAPTER = resolve(__dirname, "fixtures/gpuFake.mjs");
@@ -140,7 +154,7 @@ describe("free GPU time", () => {
     expect(await G.startGpu(P, "a40", true, "code", { minutes: 600 })).toMatch(/times listed/);
     expect(await G.startGpu(P, "a40", true, "code", { minutes: 60 })).toBeNull();
     const reserved = 5 - Cr.balance(P).balance;
-    expect(reserved).toBeCloseTo(0.77, 2); // 0.70/h cap + 10%
+    expect(reserved).toBeCloseTo(0.81, 2); // 0.70/h cap + 15% (the markup without a tier since 2026-12-01)
     const m = ours().find((x) => !F.stopped.includes(x.id))!;
     m.running = true;
     F.notebookUp = true;
@@ -162,5 +176,75 @@ describe("free GPU time", () => {
   it("refuses unknown GPUs and keeps the day's budget", async () => {
     expect(await G.startGpu(A, "h100", true)).toMatch(/Pick one/);
     expect(G.gpuState(null).budgetLeft).toBeLessThanOrEqual(3);
+  });
+
+  it("paid list: every card up to the cap, none dearer or too small; priorities pick the cloud and the order", async () => {
+    const W = "0x00000000000000000000000000000000000000db";
+    let s = G.gpuState(W);
+    expect(s.paid.choices.map((c) => c.label.split(" · ")[0])).toEqual(["RTX 4090", "A40"]); // price first: 0.34 then 0.35
+    expect(s.paid.choices.every((c) => c.cloud === "COMMUNITY")).toBe(true);
+    G.setPriorities(W, ["safety", "speed", "price"]);
+    s = G.gpuState(W);
+    expect(s.paid.priorities).toEqual(["safety", "speed", "price"]);
+    expect(s.paid.choices.every((c) => c.cloud === "SECURE")).toBe(true);
+    expect(s.paid.choices[0]!.label).toMatch(/4090/); // faster first
+    expect(await G.startGpu(W, "NVIDIA H100 80GB HBM3", true, "code", { minutes: 60 })).toMatch(/Pick one/);
+  });
+
+  it("paid auto start tries the wallet's cards in order until one is free; a hosted model needs a Hugging Face id", async () => {
+    const W = "0x00000000000000000000000000000000000000dc";
+    const { store } = await import("../lib/store");
+    (await import("../lib/credits")).balance(W);
+    store("credits", "")!.prepare("INSERT INTO deposits (tx, wallet, usd, block, at) VALUES (?, ?, ?, ?, ?)").run("tx-auto", W, 5, 1, Date.now());
+    const FF = F as unknown as { full?: string[]; lastCreate?: { gpu: string; cloud: string; model?: string; app: string } };
+    F.price = 0.3;
+    expect(await G.startGpu(W, "auto", true, "model", { minutes: 60 }, { model: "not a model" })).toMatch(/Hugging Face/);
+    expect(await G.startGpu(W, "auto", true, "model", { minutes: 600 }, { model: "Qwen/Qwen3-8B" })).toMatch(/times listed/);
+    FF.full = ["NVIDIA GeForce RTX 4090"];
+    expect(await G.startGpu(W, "auto", true, "model", { minutes: 60 }, { model: "Qwen/Qwen3-8B" })).toBeNull();
+    expect(FF.lastCreate).toMatchObject({ gpu: "NVIDIA A40", cloud: "COMMUNITY", model: "Qwen/Qwen3-8B", app: "model" });
+    FF.full = [];
+    const m = ours().find((x) => !F.stopped.includes(x.id))!;
+    m.running = true;
+    F.notebookUp = true;
+    await G.sweepGpus();
+    const st = G.gpuState(W);
+    expect(st.active?.status).toBe("running");
+    expect(st.endpoint?.url).toMatch(/^https:\/\/gate\.test\/m\/[\w-]+\/v1$/);
+    expect(await G.stopGpu(W)).toBeNull();
+  });
+
+  it("free time is not open to hosted models", async () => {
+    expect(await G.startGpu(A, "a40", true, "model")).toMatch(/programs listed/);
+  });
+
+  it("stops a machine nobody has had open for the idle time, and does not charge the rest", async () => {
+    const W = "0x00000000000000000000000000000000000000dd";
+    const { store } = await import("../lib/store");
+    (await import("../lib/credits")).balance(W);
+    store("credits", "")!.prepare("INSERT INTO deposits (tx, wallet, usd, block, at) VALUES (?, ?, ?, ?, ?)").run("tx-idle", W, 5, 1, Date.now());
+    F.price = 0.3;
+    expect(await G.startGpu(W, "auto", true, "code", { minutes: 60 })).toBeNull();
+    const m = ours().find((x) => !F.stopped.includes(x.id))!;
+    m.running = true;
+    F.notebookUp = true;
+    await G.sweepGpus();
+    expect(G.gpuState(W).active?.status).toBe("running");
+    // the machine became ready 25 minutes ago and nobody opened the link since
+    store("gpu", "")!.prepare("UPDATE rentals SET started = started - 25 * 60000, ends = ends - 25 * 60000 WHERE owner = ? AND stopped IS NULL").run(W);
+    await G.sweepGpus();
+    expect(G.gpuState(W).active).toBeNull();
+    expect(G.gpuState(W).last?.steps.some((x) => /Nobody on the link/.test(x.step))).toBe(true);
+    // a link used a minute ago keeps the next machine running
+    expect(await G.startGpu(W, "auto", true, "code", { minutes: 60 })).toBeNull();
+    const m2 = ours().find((x) => !F.stopped.includes(x.id))!;
+    m2.running = true;
+    await G.sweepGpus();
+    const tok = (store("gpu", "")!.prepare("SELECT token FROM rentals WHERE owner = ? AND stopped IS NULL").get(W) as { token: string }).token;
+    store("gpu", "")!.prepare("UPDATE rentals SET started = started - 25 * 60000, ends = ends - 25 * 60000 WHERE owner = ? AND stopped IS NULL").run(W);
+    store("gpuseen/seen", "CREATE TABLE IF NOT EXISTS seen (token TEXT PRIMARY KEY, at INTEGER NOT NULL);")!.prepare("INSERT OR REPLACE INTO seen (token, at) VALUES (?, ?)").run(tok, Date.now() - 60_000);
+    await G.sweepGpus();
+    expect(G.gpuState(W).active?.status).toBe("running");
+    await G.stopGpu(W);
   });
 });

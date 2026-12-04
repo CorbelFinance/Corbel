@@ -2,7 +2,7 @@
 
 /** Shared data and helpers for the Compute pages: the model and GPU catalogues from /api/compute. */
 import { useEffect, useState } from "react";
-import { MAKER_DOMAINS } from "@/lib/makerLogos";
+import { logoKey } from "@/lib/makerLogos";
 
 export type Model = { id: string; name: string; maker: string; ctx: number; pin: number; pout: number; pimg: number | null; in: string[]; out: string[]; created: number; about: string; kind: "text" | "code" | "image" | "audio" | "video" | "vision"; avail?: boolean; media?: boolean };
 export type Gpu = { id: string; name: string; vram: number; secure: number | null; community: number | null; lowest: number | null };
@@ -42,7 +42,14 @@ export const makerColor = (m: string) => PAL[[...m].reduce((s, c) => (s * 31 + c
 export const makerName = (m: string) =>
   ({ openai: "OpenAI", anthropic: "Anthropic", google: "Google", "x-ai": "xAI", deepseek: "DeepSeek", "meta-llama": "Meta", meta: "Meta", mistralai: "Mistral", qwen: "Qwen", moonshotai: "Moonshot", "z-ai": "Zhipu", nvidia: "NVIDIA", cohere: "Cohere", amazon: "Amazon", perplexity: "Perplexity", minimax: "MiniMax", tencent: "Tencent", xiaomi: "Xiaomi", kuaishou: "Kuaishou", bytedance: "ByteDance", runway: "Runway", alibaba: "Alibaba", luma: "Luma AI", "black-forest-labs": "Black Forest Labs", heygen: "HeyGen", higgsfield: "Higgsfield", ideogram: "Ideogram", topaz: "Topaz Labs", magnific: "Magnific", suno: "Suno", elevenlabs: "ElevenLabs" })[m] ?? m.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-export const money = (v: number) => (v === 0 ? "$0" : v < 0.01 ? `$${v.toPrecision(2)}` : v < 10 ? `$${v.toFixed(2)}` : `$${v.toLocaleString("en", { maximumFractionDigits: 0 })}`);
+/** A price as charged: never rounded to a different figure than the one paid ($11.50 stays $11.50, $0.115 stays $0.115). */
+export const money = (v: number) => {
+  if (v === 0) return "$0";
+  if (v < 0.01) return `$${v.toPrecision(2)}`;
+  if (v < 1) return `$${(+v.toFixed(3)).toString()}`;
+  if (v < 100) return `$${v.toFixed(2).replace(/\.00$/, "")}`;
+  return `$${v.toLocaleString("en", { maximumFractionDigits: 0 })}`;
+};
 export const ctxK = (n: number) => (n >= 1e6 ? `${Number((n / 1e6).toFixed(1))}M` : `${Math.round(n / 1000)}K`);
 /** The makers people ask for by name come first in picks. */
 export const LEADS = ["anthropic", "openai", "google", "x-ai", "deepseek", "qwen", "moonshotai", "meta-llama", "mistralai", "z-ai"];
@@ -76,9 +83,9 @@ export function Monogram({ maker, size = 34 }: { maker: string; size?: number })
   return (
     <span aria-hidden className="relative grid shrink-0 place-items-center overflow-hidden rounded-xl font-semibold" style={{ width: size, height: size, background: ok ? "#f4efe9" : `color-mix(in srgb, ${c} 18%, #120c0a)`, color: c, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${c} 35%, transparent)`, fontSize: size * 0.36 }}>
       {!ok && makerName(maker).slice(0, 2)}
-      {ok !== false && maker.toLowerCase() in MAKER_DOMAINS && (
+      {ok !== false && logoKey(maker) && (
         // eslint-disable-next-line @next/next/no-img-element -- a small icon served by our own API
-        <img src={`/api/maker-logo?m=${encodeURIComponent(maker)}`} alt="" width={size} height={size} onLoad={() => setOk(true)} onError={() => setOk(false)} className={ok ? "absolute inset-[18%] h-[64%] w-[64%] object-contain" : "absolute h-0 w-0 opacity-0"} />
+        <img src={`/api/maker-logo?m=${encodeURIComponent(logoKey(maker)!)}`} alt="" width={size} height={size} onLoad={() => setOk(true)} onError={() => setOk(false)} className={ok ? "absolute inset-[18%] h-[64%] w-[64%] object-contain" : "absolute h-0 w-0 opacity-0"} />
       )}
     </span>
   );

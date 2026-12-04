@@ -82,6 +82,22 @@ export type WalletReport = {
   firstAt: number | null;
   ethUsd: number | null;
 };
+/**
+ * The network a report reads: its wrapped native coin, its dollar, its v4 pool managers, and how the native coin
+ * turns into dollars at a block. Robinhood Chain by default; Elysium passes its own.
+ */
+export type ReportChain = {
+  weth: string;
+  usd: string;
+  usdSymbol: string;
+  wethSymbol: string;
+  native: string;
+  v4: string[];
+  /** dollars per native coin at a block; when absent the WETH/USDG V2 pair is read */
+  priceAt?: (block: bigint) => Promise<number | null>;
+};
+export const RH_CHAIN: ReportChain = { weth: RH.WETH, usd: RH.USDG, usdSymbol: "USDG", wethSymbol: "WETH", native: "ETH", v4: [RH.V4_POOL_MANAGER] };
+
 export type ReportIndex = {
   /** every token in the index: address, first block */
   tokens(): { address: string; firstBlock: number | null }[];
@@ -138,13 +154,13 @@ const int128 = (data: string, i: number) => {
  * ETH that crossed the pools in one transaction: the larger of what was wrapped or unwrapped and what native v4 pools
  * moved (a route can do both with the same ETH, so they are never added together).
  */
-export function ethCrossed(receipt: { logs: Log[] }, pools: Map<string, { token0: string; token1: string }>): bigint {
+export function ethCrossed(receipt: { logs: Log[] }, pools: Map<string, { token0: string; token1: string }>, chain: ReportChain = RH_CHAIN): bigint {
   let wrapped = 0n, unwrapped = 0n, native = 0n;
   for (const l of receipt.logs) {
     const a = l.address.toLowerCase(), t = l.topics[0];
-    if (a === RH.WETH && t === SEL.wethIn) wrapped += word(l.data, 0);
-    else if (a === RH.WETH && t === SEL.wethOut) unwrapped += word(l.data, 0);
-    else if (a === RH.V4_POOL_MANAGER && t === SEL.v4Swap) {
+    if (a === chain.weth && t === SEL.wethIn) wrapped += word(l.data, 0);
+    else if (a === chain.weth && t === SEL.wethOut) unwrapped += word(l.data, 0);
+    else if (chain.v4.includes(a) && t === SEL.v4Swap) {
       const p = pools.get(l.topics[1]!.toLowerCase());
       if (p?.token0 === ZERO) {
         const v = int128(l.data, 0);
@@ -232,8 +248,9 @@ function ethPrices(client: PublicClient, pair: Address, wethIs0: boolean) {
 const MAX_TOKENS = 60;
 const MAX_TX = 400;
 
-export async function readWalletReport(client: PublicClient, address: Address, index: ReportIndex, opts: { recentBlocks: bigint; onStep?: (step: string) => void }): Promise<WalletReport> {
+export async function readWalletReport(client: PublicClient, address: Address, index: ReportIndex, opts: { recentBlocks: bigint; onStep?: (step: string) => void; chain?: ReportChain }): Promise<WalletReport> {
   const step = opts.onStep ?? (() => {});
+  const C = opts.chain ?? RH_CHAIN;
   const me = address.toLowerCase() as Address;
   const topic = pad(me, { size: 32 });
   step("Reading the latest block");
@@ -254,12 +271,12 @@ export async function readWalletReport(client: PublicClient, address: Address, i
     ranged(client, { topics: [SEL.transfer, topic] }, rFrom, head, BigInt(LOG_WINDOW), 2),
     ranged(client, { topics: [SEL.transfer, null, topic] }, rFrom, head, BigInt(LOG_WINDOW), 2),
   ]);
-  const found = new Set<string>([...heldRaw.keys(), RH.USDG, RH.WETH]);
+  const found = new Set<string>([...heldRaw.keys(), C.usd, C.weth]);
   for (const l of [...approved, ...permitted]) found.add(`0x${l.topics[2]!.slice(26)}`.toLowerCase());
   for (const l of [...rOut, ...rIn]) if (l.topics.length === 3) found.add(l.address.toLowerCase());
 
   // 2. the whole history of each found token, from its first block. Newest tokens first when there are too many
-  const list = [...found].sort((a, b) => (a === RH.USDG || a === RH.WETH ? -1 : b === RH.USDG || b === RH.WETH ? 1 : (born.get(b) ?? 0) - (born.get(a) ?? 0)));
+  const list = [...found].sort((a, b) => (a === C.usd || a === C.weth ? -1 : b === C.usd || b === C.weth ? 1 : (born.get(b) ?? 0) - (born.get(a) ?? 0)));
   const read = list.slice(0, MAX_TOKENS);
   let done = 0;
   const moves: Log[] = (
@@ -308,10 +325,9 @@ export async function readWalletReport(client: PublicClient, address: Address, i
     if (r) receipts.set(h, { ...(r as unknown as Receipt), gasUsed: BigInt((r as unknown as { gasUsed: string }).gasUsed), effectiveGasPrice: BigInt((r as unknown as { effectiveGasPrice: string }).effectiveGasPrice ?? "0x0") });
     if (b) blocks.set(e.block.toString(), Number(b.timestamp) * 1000);
   });
-  const ids = [...new Set([...receipts.values()].flatMap((r) => r.logs.filter((l) => l.address.toLowerCase() === RH.V4_POOL_MANAGER && l.topics[0] === SEL.v4Swap).map((l) => l.topics[1]!.toLowerCase())))];
+  const ids = [...new Set([...receipts.values()].flatMap((r) => r.logs.filter((l) => C.v4.includes(l.address.toLowerCase()) && l.topics[0] === SEL.v4Swap).map((l) => l.topics[1]!.toLowerCase())))];
   const pools = ids.length ? index.pools(ids) : new Map<string, { token0: string; token1: string }>();
-  const pair = (await client.readContract({ address: RH.V2_FACTORY as Address, abi: FACTORY, functionName: "getPair", args: [RH.WETH as Address, RH.USDG as Address] })) as Address;
-  const price = ethPrices(client, pair, RH.WETH < RH.USDG);
+  const price = C.priceAt ?? ethPrices(client, (await client.readContract({ address: RH.V2_FACTORY as Address, abi: FACTORY, functionName: "getPair", args: [RH.WETH as Address, RH.USDG as Address] })) as Address, RH.WETH < RH.USDG);
 
   // 4. rows
   const rows: ReportRow[] = [];
@@ -322,12 +338,12 @@ export async function readWalletReport(client: PublicClient, address: Address, i
     const mine = r?.from.toLowerCase() === me;
     const gasEth = r && mine ? Number(formatUnits(r.gasUsed * r.effectiveGasPrice, 18)) : null;
     const amt = (t: string) => Number(formatUnits(e.net.get(t) ?? 0n, meta.get(t)?.dec ?? 18));
-    const base = ([RH.USDG, RH.WETH] as string[]).filter((t) => (e.net.get(t) ?? 0n) !== 0n);
-    const others = [...e.net.keys()].filter((t) => t !== RH.USDG && t !== RH.WETH && e.net.get(t) !== 0n);
+    const base = [C.usd, C.weth].filter((t) => (e.net.get(t) ?? 0n) !== 0n);
+    const others = [...e.net.keys()].filter((t) => t !== C.usd && t !== C.weth && e.net.get(t) !== 0n);
     const has = (...s: string[]) => !!r?.logs.some((l) => s.includes(l.topics[0] ?? ""));
     const liquidity = has(SEL.v2Mint, SEL.v2Burn) || (has(SEL.v4Liq) && !has(SEL.v4Swap));
     const swapped = has(SEL.v2Swap, SEL.v4Swap);
-    const crossed = r ? Number(formatUnits(ethCrossed(r, pools), 18)) : 0;
+    const crossed = r ? Number(formatUnits(ethCrossed(r, pools, C), 18)) : 0;
     let sent = 0;
     const ins = others.filter((t) => e.net.get(t)! > 0n), outs = others.filter((t) => e.net.get(t)! < 0n);
     if (r && mine && !base.length && ins.length && !outs.length) {
@@ -339,12 +355,12 @@ export async function readWalletReport(client: PublicClient, address: Address, i
       rows.push({ at, block: Number(e.block), tx: h, kind, token: t, symbol: meta.get(t)?.symbol ?? "?", amount: amt(t), counter, usd, gasEth: first ? gasEth : null, gasUsd: first && gasEth !== null && eth !== null ? gasEth * eth : null });
       first = false;
     };
-    const ethSide = (v: number): { counter: ReportRow["counter"]; usd: number | null } => (v > 0 ? { counter: { symbol: "ETH", amount: v }, usd: eth === null ? null : v * eth } : { counter: null, usd: null });
+    const ethSide = (v: number): { counter: ReportRow["counter"]; usd: number | null } => (v > 0 ? { counter: { symbol: C.native, amount: v }, usd: eth === null ? null : v * eth } : { counter: null, usd: null });
     const baseSide = (): { counter: ReportRow["counter"]; usd: number | null } | null => {
       const t = base[0];
       if (!t) return null;
       const v = Math.abs(amt(t));
-      return { counter: { symbol: t === RH.USDG ? "USDG" : "WETH", amount: v }, usd: t === RH.USDG ? v : eth === null ? null : v * eth };
+      return { counter: { symbol: t === C.usd ? C.usdSymbol : C.wethSymbol, amount: v }, usd: t === C.usd ? v : eth === null ? null : v * eth };
     };
     if (liquidity) {
       for (const t of [...others, ...base]) push(t, "liquidity", null, null);
@@ -360,18 +376,18 @@ export async function readWalletReport(client: PublicClient, address: Address, i
       const traded = !!bs || swapped || (buy && sent > 0);
       for (const t of others) push(t, traded ? (buy ? "buy" : "sell") : buy ? "in" : "out", side?.counter ?? null, traded && others.length === 1 ? side?.usd ?? null : null);
     } else {
-      // only USDG or WETH moved: an ETH/USDG swap, wrapping, or a plain transfer
+      // only the dollar or the wrapped coin moved: a native/dollar swap, wrapping, or a plain transfer
       for (const t of base) {
         const v = amt(t);
-        if (t === RH.USDG && swapped && crossed > 0) push(t, v > 0 ? "buy" : "sell", { symbol: "ETH", amount: crossed }, Math.abs(v));
-        else push(t, v > 0 ? "in" : "out", null, t === RH.USDG ? Math.abs(v) : eth === null ? null : Math.abs(v) * eth);
+        if (t === C.usd && swapped && crossed > 0) push(t, v > 0 ? "buy" : "sell", { symbol: C.native, amount: crossed }, Math.abs(v));
+        else push(t, v > 0 ? "in" : "out", null, t === C.usd ? Math.abs(v) : eth === null ? null : Math.abs(v) * eth);
       }
     }
   });
   rows.sort((a, b) => b.block - a.block);
 
   const held = new Map([...heldRaw].map(([t, v]) => [t, Number(formatUnits(v, meta.get(t)?.dec ?? 18))]));
-  const traded = rows.filter((r) => r.token !== RH.USDG && r.token !== RH.WETH);
+  const traded = rows.filter((r) => r.token !== C.usd && r.token !== C.weth);
   const tokens = tokenTotals(traded, held).filter((t) => t.buys + t.sells > 0);
   const sum = (f: (r: ReportRow) => number | null) => rows.reduce((s, r) => s + (f(r) ?? 0), 0);
   const trade = traded.filter((r) => r.kind === "buy" || r.kind === "sell" || r.kind === "swap");

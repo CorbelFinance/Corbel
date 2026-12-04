@@ -8,7 +8,47 @@ import { encodeAbiParameters, keccak256, pad, type Address, type Hex, type Publi
 import { LOG_WINDOW, RH } from "./trust/addresses.ts";
 import { cleanText } from "./text.ts";
 import { again, heldOf } from "./held.ts";
-import { rankV4ByDepth } from "./market.ts";
+import { ethUsd, rankV4ByDepth } from "./market.ts";
+
+const V3_FACTORY_ABI = [{ type: "function", name: "getPool", stateMutability: "view", inputs: [{ type: "address" }, { type: "address" }, { type: "uint24" }], outputs: [{ type: "address" }] }] as const;
+const V3_POOL_ABI = [
+  { type: "function", name: "slot0", stateMutability: "view", inputs: [], outputs: [{ type: "uint160" }, { type: "int24" }, { type: "uint16" }, { type: "uint16" }, { type: "uint16" }, { type: "uint8" }, { type: "bool" }] },
+  { type: "function", name: "liquidity", stateMutability: "view", inputs: [], outputs: [{ type: "uint128" }] },
+] as const;
+const V3_FEES = [100, 500, 3000, 10000] as const;
+
+/**
+ * A token's v3 pools against WETH and USDG, each measured the way v4 pools are: the base side its in-range liquidity
+ * holds now, in dollars, and its spot.
+ */
+async function v3Spots(client: PublicClient, token: Address, usdgPerEth: number | null): Promise<{ ethPerRaw: number; src: string; usd: number }[]> {
+  const usd = await ethUsd(client).catch(() => 0);
+  const bases = [RH.WETH, RH.USDG] as string[];
+  const found = await Promise.all(
+    bases.flatMap((base) =>
+      V3_FEES.map(async (fee) => {
+        const pool = (await client.readContract({ address: RH.V3_FACTORY as Address, abi: V3_FACTORY_ABI, functionName: "getPool", args: [token, base as Address, fee] }).catch(() => ZERO)) as string;
+        if (!pool || pool.toLowerCase() === ZERO) return null;
+        const [s0, L] = await Promise.all([
+          client.readContract({ address: pool as Address, abi: V3_POOL_ABI, functionName: "slot0" }).catch(() => null),
+          client.readContract({ address: pool as Address, abi: V3_POOL_ABI, functionName: "liquidity" }).catch(() => null),
+        ]);
+        if (!s0 || !L || !(s0[0] > 0n) || !(L > 0n)) return null;
+        const s = Number(s0[0]) / 2 ** 96, l = Number(L);
+        const baseIs0 = base.toLowerCase() < token.toLowerCase();
+        const rawBase = baseIs0 ? l / s : l * s; // the base side of the in-range liquidity
+        const isUsdg = base.toLowerCase() === RH.USDG.toLowerCase();
+        const depth = isUsdg ? rawBase / 1e6 : (rawBase / 1e18) * usd;
+        const p1per0 = s * s; // raw token1 per raw token0
+        const basePerRaw = baseIs0 ? 1 / p1per0 : p1per0;
+        const ethPerRaw = isUsdg ? (usdgPerEth ? basePerRaw / 1e6 / usdgPerEth : null) : basePerRaw / 1e18;
+        if (ethPerRaw === null || !Number.isFinite(ethPerRaw) || ethPerRaw <= 0 || !Number.isFinite(depth)) return null;
+        return { ethPerRaw, src: `v3 ${pool.slice(0, 8)}`, usd: depth };
+      }),
+    ),
+  );
+  return found.filter((x): x is { ethPerRaw: number; src: string; usd: number } => x !== null);
+}
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const ERC20 = [
@@ -127,22 +167,25 @@ async function v4Sqrt(client: PublicClient, id: Hex): Promise<bigint | null> {
 
 export async function readPortfolio(client: PublicClient, who: Address, window: { from: bigint; to: bigint }, index?: PortfolioIndex, maxWindows = 120): Promise<Portfolio> {
   const t0 = Date.now();
+  const lap: Record<string, number> = {};
   const block = await client.getBlockNumber();
   const to = window.to < block ? window.to : block;
   const all = index?.allTokens?.().map((t) => t.address) ?? [];
   const [eth, weth, usdg, scan, ethUsdg, held] = await Promise.all([
-    again(() => client.getBalance({ address: who })),
+    again(() => client.getBalance({ address: who })).finally(() => (lap.base = Date.now() - t0)),
     again(() => client.readContract({ address: RH.WETH as Address, abi: ERC20, functionName: "balanceOf", args: [who] })),
     again(() => client.readContract({ address: RH.USDG as Address, abi: ERC20, functionName: "balanceOf", args: [who] })),
-    // the transfer index answers the whole window in a few requests; without it, the logs window by window
+    // the transfer index answers the whole window in a few requests; without it, the logs window by window. With the
+    // token index read above, only tokens newer than the index need the scan: the last 8 windows (40 took 29 s, 2026-11-30)
     (async () => {
       const fast = index?.received ? await index.received(who, window.from, to).catch(() => null) : null;
-      return fast ? { tokens: fast as Address[], windows: 0, complete: true, lowest: window.from } : receivedTokens(client, who, window.from, to, all.length ? Math.min(maxWindows, 40) : maxWindows);
-    })(),
+      return fast ? { tokens: fast as Address[], windows: 0, complete: true, lowest: window.from } : receivedTokens(client, who, window.from, to, all.length ? Math.min(maxWindows, 8) : maxWindows);
+    })().finally(() => (lap.scan = Date.now() - t0)),
     again(() => v2Spot(client, RH.WETH as Address, RH.USDG as Address)),
     // if the node refuses the whole-index read, the recent window is what is left, and `scanned.index` says 0
-    all.length ? heldOf(client, who, all).catch(() => null) : null,
+    all.length ? heldOf(client, who, all).catch(() => null).finally(() => (lap.held = Date.now() - t0)) : null,
   ]);
+  lap.all = Date.now() - t0;
   let unread = 0;
   const usdgPerEth = ethUsdg && ethUsdg.ra > 0n ? Number(ethUsdg.rb) / 1e6 / (Number(ethUsdg.ra) / 1e18) : null;
   const skip = new Set([RH.WETH, RH.USDG]);
@@ -164,7 +207,8 @@ export async function readPortfolio(client: PublicClient, who: Address, window: 
         if (ethPerRaw !== null && Number.isFinite(ethPerRaw) && ethPerRaw > 0) found.push({ ethPerRaw, src: `v4 ${top.pool.id.slice(0, 8)}`, usd: top.usd });
       }
     }
-    const [w, u] = await Promise.all([v2Spot(client, token, RH.WETH as Address).catch(() => null), usdgPerEth ? v2Spot(client, token, RH.USDG as Address).catch(() => null) : null]);
+    const [w, u, v3] = await Promise.all([v2Spot(client, token, RH.WETH as Address).catch(() => null), usdgPerEth ? v2Spot(client, token, RH.USDG as Address).catch(() => null) : null, v3Spots(client, token, usdgPerEth).catch(() => [])]);
+    found.push(...v3);
     if (w && w.ra > 0n && w.rb > 0n) found.push({ ethPerRaw: Number(w.rb) / 1e18 / Number(w.ra), src: `V2 ${w.pair.slice(0, 8)}`, usd: (Number(w.rb) / 1e18) * (usdgPerEth ?? 0) });
     if (u && u.ra > 0n && u.rb > 0n && usdgPerEth) found.push({ ethPerRaw: Number(u.rb) / 1e6 / Number(u.ra) / usdgPerEth, src: `V2 ${u.pair.slice(0, 8)} via USDG`, usd: Number(u.rb) / 1e6 });
     return found.sort((a, b) => b.usd - a.usd)[0] ?? null;
@@ -194,6 +238,8 @@ export async function readPortfolio(client: PublicClient, who: Address, window: 
   ).filter((h): h is Holding => h !== null);
 
   holdings.sort((a, b) => (b.ethSpot ?? -1) - (a.ethSpot ?? -1));
+  lap.priced = Date.now() - t0;
+  if (lap.priced > 8_000) console.warn("[portfolio] slow", JSON.stringify({ ...lap, tokens: cand.length, index: all.length }));
   return {
     address: who,
     block: (await client.getBlockNumber().catch(() => block)).toString(),

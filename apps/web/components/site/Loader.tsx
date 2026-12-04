@@ -4,7 +4,7 @@ import { NetScene } from "./NetScene";
 import { Scramble } from "./Scramble";
 
 /**
- * Intro (~3.6 s, every full load of the landing):
+ * Intro (~3.6 s, a full load of the landing page only; every other page opens at once):
  * 1. the range rises, the CORBEL token appears in the middle and every layer is wired to it in turn;
  * 2. the mark and the name rise in the centre over an "opening site" counter;
  * 3. corners carry live data: the latest block and pools created on the chain in the last 24 h;

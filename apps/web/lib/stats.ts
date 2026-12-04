@@ -13,6 +13,8 @@ import { store } from "./store";
  * - token checks are counted per day by contract (and its symbol): which tokens people check, never who checked them;
  * - the first result of each token's check per day is kept (pass / warn / fail per check) so the check's accuracy can be
  *   measured against what later happened to the token: token-level only, nothing about who asked;
+ * - swaps sent from the swap screen are counted once the chain shows them (done or reverted, and which router): a salted
+ *   hash of the transaction stops double counts, so neither the transaction nor the wallet can be read back;
  * - raw events are deleted after 30 days; only day counts are read from them.
  */
 const db = () =>
@@ -24,9 +26,12 @@ const db = () =>
      CREATE TABLE IF NOT EXISTS wallets (h TEXT PRIMARY KEY, first TEXT NOT NULL);
      CREATE TABLE IF NOT EXISTS seen (h TEXT NOT NULL, day TEXT NOT NULL, PRIMARY KEY (h, day));
      CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+     CREATE TABLE IF NOT EXISTS acct (sid TEXT PRIMARY KEY, who TEXT NOT NULL, day TEXT NOT NULL);
+     CREATE INDEX IF NOT EXISTS acct_who ON acct (who);
      CREATE TABLE IF NOT EXISTS visit (sid TEXT PRIMARY KEY, day TEXT NOT NULL, tz TEXT, dev TEXT, ref TEXT, minute INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS checks (day TEXT NOT NULL, token TEXT NOT NULL, symbol TEXT, n INTEGER NOT NULL, PRIMARY KEY (day, token));
-     CREATE TABLE IF NOT EXISTS verdicts (day TEXT NOT NULL, token TEXT NOT NULL, block TEXT, results TEXT NOT NULL, PRIMARY KEY (day, token));`,
+     CREATE TABLE IF NOT EXISTS verdicts (day TEXT NOT NULL, token TEXT NOT NULL, block TEXT, results TEXT NOT NULL, PRIMARY KEY (day, token));
+     CREATE TABLE IF NOT EXISTS swaps (k TEXT PRIMARY KEY, day TEXT NOT NULL, minute INTEGER NOT NULL, venue TEXT NOT NULL, ok INTEGER NOT NULL);`,
   );
 
 /** The stats file with its schema, for modules that read the saved verdicts (lib/ledger). */
@@ -51,7 +56,8 @@ export function cleanPath(p: unknown) {
 const cleanLabel = (l: unknown) => (typeof l === "string" ? l.replace(/0x[0-9a-fA-F]{6,}/g, ":addr").replace(/\s+/g, " ").trim().slice(0, 60) : null);
 
 let lastPrune = 0;
-export function record(sid: string, events: { k: string; p: string; t?: string; ms?: number; q: number }[], v?: { tz?: unknown; dev?: unknown; ref?: unknown }) {
+/** `who`: the Google sign-in of the visitor, when there is one (privacy 2a: a signed-in Google visit is kept with it). */
+export function record(sid: string, events: { k: string; p: string; t?: string; ms?: number; q: number }[], v?: { tz?: unknown; dev?: unknown; ref?: unknown }, who?: string | null) {
   const d = db();
   if (!d || !/^[a-z0-9]{12,32}$/.test(sid)) return;
   const day = today();
@@ -63,6 +69,7 @@ export function record(sid: string, events: { k: string; p: string; t?: string; 
     ins.run(day, sid, Math.max(0, Math.min(100_000, Math.floor(Number(e.q) || 0))), e.k, cleanPath(e.p), e.k === "click" ? cleanLabel(e.t) : null, e.k === "leave" ? Math.max(0, Math.min(86_400_000, Math.floor(Number(e.ms) || 0))) : null, minute);
   }
   d.exec("COMMIT");
+  if (who && /^google:[0-9a-f]{24}$/.test(who)) d.prepare("INSERT OR IGNORE INTO acct (sid, who, day) VALUES (?, ?, ?)").run(sid, who, day);
   if (v && typeof v === "object") {
     const tz = typeof v.tz === "string" && /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(v.tz) ? v.tz.slice(0, 40) : null;
     const dev = ["phone", "tablet", "computer"].includes(String(v.dev)) ? String(v.dev) : null;
@@ -73,6 +80,7 @@ export function record(sid: string, events: { k: string; p: string; t?: string; 
     lastPrune = Date.now();
     d.prepare("DELETE FROM ev WHERE day < ?").run(new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
     d.prepare("DELETE FROM seen WHERE day < ?").run(new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
+    d.prepare("DELETE FROM acct WHERE day < ?").run(new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
     d.prepare("DELETE FROM visit WHERE day < ?").run(new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
     d.prepare("DELETE FROM checks WHERE day < ?").run(new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10));
     // verdicts are the study's record: kept a year
@@ -85,6 +93,14 @@ export function countCheck(token: string, symbol?: string | null) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(token)) return;
   const sym = typeof symbol === "string" ? symbol.replace(/[^\p{L}\p{N}$._-]/gu, "").slice(0, 20) || null : null;
   db()?.prepare("INSERT INTO checks (day, token, symbol, n) VALUES (?, ?, ?, 1) ON CONFLICT(day, token) DO UPDATE SET n = n + 1, symbol = COALESCE(excluded.symbol, symbol)").run(today(), token.toLowerCase(), sym);
+}
+
+/** A swap from the swap screen, as the chain shows it: counted once per transaction, without the hash or the wallet. */
+export function countSwap(tx: string, venue: "v2" | "v4", ok: boolean): boolean {
+  const d = db();
+  if (!d || !/^0x[0-9a-f]{64}$/.test(tx)) return false;
+  const k = createHash("sha256").update(salt() + "swap:" + tx).digest("hex").slice(0, 32);
+  return d.prepare("INSERT OR IGNORE INTO swaps (k, day, minute, venue, ok) VALUES (?, ?, ?, ?, ?)").run(k, today(), Math.floor(Date.now() / 60_000), venue, ok ? 1 : 0).changes > 0;
 }
 
 /** A wallet signed in: counted as new on the first day it does, and as active on each day it does. */

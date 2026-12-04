@@ -6,6 +6,7 @@
  * real fills: every order is a quote simulated at the latest block, so price impact and pool fees are the real ones. Positions are marked at the market price (the pairs index
  * across venues) or the last fill. Kept in this browser only; nothing is sent or signed.
  */
+import { useUnits } from "./useNet";
 import { useEffect, useMemo, useState } from "react";
 import { cx } from "@corbel/ui";
 import { Bay, CountUp, SubTabs } from "./Bay";
@@ -16,7 +17,7 @@ import { usd } from "./walletData";
 type Pos = { token: string; symbol: string; qty: number; cost: number; last: number };
 type Fill = { at: number; token: string; symbol: string; side: "buy" | "sell"; qty: number; usdg: number; impact: number | null };
 type Book = { cash: number; start: number; pos: Record<string, Pos>; fills: Fill[]; curve: { at: number; eq: number }[] };
-type Hot = { token: string; symbol: string; price: number | null; change: number | null; stock: boolean };
+type Hot = { token: string; symbol: string; price: number | null; change: number | null; stock: boolean; name?: string; liquidity?: number };
 const KEY = "corbel.paper";
 const START = 10_000;
 const fresh = (): Book => ({ cash: START, start: START, pos: {}, fills: [], curve: [] });
@@ -54,6 +55,7 @@ function Curve({ pts }: { pts: { at: number; eq: number }[] }) {
 }
 
 export function PaperBook() {
+  const U = useUnits();
   const [b, setB] = useState<Book>(fresh);
   const [hot, setHot] = useState<Hot[]>([]);
   const [token, setToken] = useState("");
@@ -64,12 +66,26 @@ export function PaperBook() {
 
   useEffect(() => {
     void Promise.resolve().then(() => setB(load()));
-    fetch("/api/trending")
-      .then((r) => r.json())
-      .then((j: { rows?: { token: string; symbol: string | null; price?: number | null; liquidity?: number; change?: number | null }[]; stocks?: { token: string; symbol: string; price: number | null; change?: number | null }[] }) => {
-        const rows = (j.rows ?? []).filter((r) => (r.liquidity ?? 0) > 20_000 && r.symbol !== "ETH").slice(0, 7).map((r) => ({ token: r.token, symbol: r.symbol ?? short(r.token), price: r.price ?? null, change: r.change ?? null, stock: false }));
-        const st = (j.stocks ?? []).slice(0, 7).map((r) => ({ token: r.token, symbol: r.symbol, price: r.price, change: r.change ?? null, stock: true }));
-        const all = [...st, ...rows.filter((r) => !st.some((x) => x.token === r.token))];
+    // stocks from the stock market list (issuer-coded tokens only: a lookalike that copies a stock's name and ticker is
+    // left out), then the busiest other tokens; one row per ticker
+    type TrendRow = { token: string; symbol: string | null; name?: string | null; price?: number | null; liquidity?: number; change?: number | null };
+    type StockRow = { token: string; symbol: string; name?: string; price: number | null; change?: number | null; liquidity?: number; volume?: number };
+    Promise.all([
+      fetch("/api/stockmarket").then((r) => (r.ok ? (r.json() as Promise<{ stocks?: StockRow[] }>) : null)).catch(() => null),
+      fetch("/api/trending").then((r) => (r.ok ? (r.json() as Promise<{ rows?: TrendRow[] }>) : null)).catch(() => null),
+    ])
+      .then(([sm, tr]) => {
+        const st: Hot[] = (sm?.stocks ?? []).filter((r) => r.price && r.price > 0).sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0)).slice(0, 7).map((r) => ({ token: r.token, symbol: r.symbol, name: r.name, price: r.price, change: r.change ?? null, stock: true, liquidity: r.liquidity }));
+        const taken = new Set(st.map((x) => x.symbol.toUpperCase()));
+        const rows: Hot[] = [];
+        for (const r of tr?.rows ?? []) {
+          const sym = (r.symbol ?? short(r.token)).toUpperCase();
+          if ((r.liquidity ?? 0) <= 20_000 || sym === "ETH" || taken.has(sym)) continue;
+          taken.add(sym);
+          rows.push({ token: r.token, symbol: r.symbol ?? short(r.token), name: r.name ?? undefined, price: r.price ?? null, change: r.change ?? null, stock: false, liquidity: r.liquidity });
+          if (rows.length >= 7) break;
+        }
+        const all = [...st, ...rows];
         setHot(all);
         setToken((t) => t || all[0]?.token || "");
       })
@@ -93,7 +109,7 @@ export function PaperBook() {
     setMsg(null);
     const s = symOf(tok);
     if (!/^0x[0-9a-fA-F]{40}$/.test(tok) || !(a > 0)) return setMsg({ text: "Pick a token and an amount.", ok: false });
-    if (sd === "buy" && a > b.cash) return setMsg({ text: `Only ${usd(b.cash)} of paper USDG left.`, ok: false });
+    if (sd === "buy" && a > b.cash) return setMsg({ text: `Only ${usd(b.cash)} of paper ${U.usd} left.`, ok: false });
     const pos = b.pos[tok.toLowerCase()];
     const qtySell = sd === "sell" ? (pos?.qty ?? 0) * Math.min(1, a / 100) : 0;
     if (sd === "sell" && !(qtySell > 0)) return setMsg({ text: `No ${s} in the paper book.`, ok: false });
@@ -143,7 +159,7 @@ export function PaperBook() {
     const f = fresh();
     setB(f);
     save(f);
-    setMsg({ text: "Paper book reset to ten thousand USDG.", ok: true });
+    setMsg({ text: `Paper book reset to ten thousand ${U.usd}.`, ok: true });
   };
   const sorted = useMemo(() => [...positions].sort((x, y) => y.qty * mark(y) - y.cost - (x.qty * mark(x) - x.cost)), [positions, hot]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -155,7 +171,7 @@ export function PaperBook() {
           [
             ["Equity", equity, "text-text", false],
             ["Profit and loss", pnl, pnl >= 0 ? "text-leaf" : "text-flesh", true],
-            ["Paper USDG", b.cash, "text-text", false],
+            [`Paper ${U.usd}`, b.cash, "text-text", false],
             ["In positions", held, "text-text", false],
           ] as const
         ).map(([k, val, c, signed]) => (
@@ -196,8 +212,8 @@ export function PaperBook() {
               </div>
               <div className="mt-2.5 flex flex-wrap gap-2">
                 <label className="flex h-10 min-w-0 flex-1 items-center rounded-lg border border-line bg-[#090909] px-3 focus-within:border-ui/60">
-                  <input value={amt} onChange={(e) => setAmt(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" aria-label={side === "buy" ? "Spend, paper USDG" : "Percent of the position to sell"} className="w-full bg-transparent font-mono text-[15px] text-text outline-none" />
-                  <span className="font-mono text-[12px] text-muted">{side === "buy" ? "USDG" : `% of ${have ? have.qty.toLocaleString("en", { maximumFractionDigits: 3 }) : "0"}`}</span>
+                  <input value={amt} onChange={(e) => setAmt(e.target.value.replace(/[^\d.]/g, ""))} inputMode="decimal" aria-label={side === "buy" ? `Spend, paper ${U.usd}` : "Percent of the position to sell"} className="w-full bg-transparent font-mono text-[15px] text-text outline-none" />
+                  <span className="font-mono text-[12px] text-muted">{side === "buy" ? U.usd : `% of ${have ? have.qty.toLocaleString("en", { maximumFractionDigits: 3 }) : "0"}`}</span>
                 </label>
                 {(side === "buy" ? [100, 500, 1000] : [25, 50, 100]).map((x) => (
                   <button key={x} type="button" onClick={() => setAmt(String(x))} className="h-10 rounded-lg border border-line px-2.5 font-mono text-[12px] text-text hover:border-ui/60">
@@ -211,13 +227,15 @@ export function PaperBook() {
               <input value={token} onChange={(e) => setToken(e.target.value.trim())} placeholder="Or any token address 0x…" spellCheck={false} aria-label="Token address" className="mt-2 h-8 w-full rounded-lg border border-line bg-[#090909] px-3 font-mono text-[12px] text-text outline-none focus:border-ui/60" />
               {msg && <p className={cx("pane-in mt-2 text-[12.5px]", msg.ok ? "text-text" : "text-flesh")}>{msg.text}</p>}
             </div>
+            {/* phones: no quick-buy column; a tap on a row loads it in the ticket above */}
+            <p className="mt-3 text-[11.5px] text-muted sm:hidden">Tap a market to load it in the ticket above.</p>
             <table className="mt-3 w-full text-[12.5px]">
               <thead>
                 <tr className="font-medium text-[12px] uppercase tracking-[0.08em] text-muted">
                   <th className="py-2 text-left font-normal">Market</th>
                   <th className="py-2 text-right font-normal">Price</th>
-                  <th className="py-2 text-right font-normal">24h</th>
-                  <th className="py-2 text-right font-normal">Quick buy</th>
+                  <th className="hidden py-2 text-right font-normal sm:table-cell">24h</th>
+                  <th className="hidden py-2 text-right font-normal sm:table-cell">Quick buy</th>
                 </tr>
               </thead>
               <tbody>
@@ -232,19 +250,37 @@ export function PaperBook() {
                   const on = h.token.toLowerCase() === token.toLowerCase();
                   return (
                     <tr key={h.token} onClick={() => setToken(h.token)} className={cx("cursor-pointer border-t border-[#1a1a1a]", on ? "bg-leaf/[0.06]" : "hover:bg-[#141414]")}>
-                      <td className="py-2">
-                        <span className="flex items-center gap-2">
-                          <TokenAvatar address={h.token} symbol={h.symbol} stock={h.stock} size={20} />
-                          <span className="font-mono text-text">{h.symbol}</span>
-                          {b.pos[h.token.toLowerCase()]?.qty ? <span className="rounded bg-leaf/10 px-1 font-mono text-[12px] text-leaf">held</span> : null}
+                      <td className="py-2.5">
+                        <span className="flex items-center gap-2.5">
+                          <TokenAvatar address={h.token} symbol={h.symbol} stock={h.stock} size={28} />
+                          <span className="min-w-0">
+                            <span className="flex items-center gap-1.5">
+                              <span className="font-medium text-text">{h.symbol}</span>
+                              <span className="wd-tag" data-tone={h.stock ? "info" : "dim"}>{h.stock ? "stock" : "token"}</span>
+                              {b.pos[h.token.toLowerCase()]?.qty ? <span className="wd-tag" data-tone="good">held</span> : null}
+                            </span>
+                            <span className="block max-w-[13rem] truncate text-[11.5px] text-muted">{h.name ? h.name.replace(/ (Class A )?Common Stock$/, "") : short(h.token)}</span>
+                          </span>
                         </span>
                       </td>
-                      <td className="py-2 text-right tabular-nums text-[#c9d6cf]">{h.price != null ? `$${h.price < 1 ? h.price.toPrecision(3) : h.price.toFixed(2)}` : "—"}</td>
-                      <td className={cx("py-2 text-right tabular-nums", h.change == null ? "text-muted" : h.change >= 0 ? "text-leaf" : "text-flesh")}>{h.change == null ? "—" : `${h.change >= 0 ? "+" : ""}${h.change.toFixed(1)}%`}</td>
-                      <td className="py-2 text-right">
+                      <td className="py-2.5 text-right tabular-nums text-text">
+                        {h.price != null ? `$${h.price < 1 ? h.price.toPrecision(3) : h.price.toFixed(2)}` : "—"}
+                        <span className="block text-[11px] text-muted">{h.liquidity ? `${usd(h.liquidity).replace(".00", "")} deep` : " "}</span>
+                        {/* phones: the day's change under the price, its own column comes back from sm */}
+                        {h.change != null && <span className={cx("block text-[11px] sm:hidden", h.change >= 0 ? "text-leaf" : "text-flesh")}>{`${h.change >= 0 ? "+" : ""}${h.change.toFixed(1)}% 24h`}</span>}
+                      </td>
+                      <td className={cx("hidden py-2.5 pl-3 text-right tabular-nums sm:table-cell", h.change == null ? "text-muted" : h.change >= 0 ? "text-leaf" : "text-flesh")}>
+                        {h.change == null ? "—" : `${h.change >= 0 ? "+" : ""}${h.change.toFixed(1)}%`}
+                        {h.change != null && (
+                          <span className="wd-bar ml-auto mt-1 block w-14">
+                            <i style={{ width: `${Math.min(100, Math.abs(h.change) * 5)}%`, background: h.change >= 0 ? "var(--stx-up, #6fe7a8)" : "var(--stx-down, #ff4560)" }} />
+                          </span>
+                        )}
+                      </td>
+                      <td className="hidden py-2 text-right sm:table-cell">
                         <span className="inline-flex gap-1">
                           {[100, 500].map((x) => (
-                            <button key={x} type="button" disabled={!!busy} onClick={(e) => (e.stopPropagation(), setToken(h.token), void trade(h.token, "buy", x))} className="rounded-md border border-line px-2 py-0.5 font-mono text-[12px] text-text hover:border-ui/60 hover:text-leaf disabled:opacity-50">
+                            <button key={x} type="button" disabled={!!busy} onClick={(e) => (e.stopPropagation(), setToken(h.token), void trade(h.token, "buy", x))} className={cx("rounded-md border border-line px-2 py-0.5 font-mono text-[12px] text-text hover:border-ui/60 hover:text-leaf disabled:opacity-50", x === 500 && "hidden sm:inline-block")}>
                               {busy === `${h.token}:buy:${x}` ? "…" : `+${usd(x).replace(".00", "")}`}
                             </button>
                           ))}
@@ -287,7 +323,7 @@ export function PaperBook() {
                   })}
                 </ul>
               ) : (
-                <p className="rounded-xl border border-dashed border-line px-4 py-5 text-[12.5px] text-muted">No positions yet. Use a quick buy on the left: the fill is the real quote at the latest block.</p>
+                <p className="rounded-xl border border-dashed border-line px-4 py-5 text-[12.5px] text-muted">No positions yet. Buy from the ticket or the market list: the fill is the real quote at the latest block.</p>
               )}
             </div>
             <div>

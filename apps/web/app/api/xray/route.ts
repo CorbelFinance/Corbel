@@ -105,10 +105,22 @@ async function handle(address: Address) {
   return Response.json(body);
 }
 
-export async function GET(req: Request) {
+async function getAsVisitor(req: Request) {
   if (HELD.xray) return new Response("Not found.", { status: 404 });
   const a = parseAddress((new URL(req.url).searchParams.get("address") ?? "").trim());
   if (!a) return Response.json({ error: "Paste a 0x address." }, { status: 400 });
+  if ((await import("@/lib/net")).netOf(req) === "elysium") {
+    const k = `ely:${a.toLowerCase()}`;
+    const c = cache.get(k);
+    if (c && Date.now() - c.at < TTL) return Response.json(c.body);
+    try {
+      const body = await (await import("@/lib/elyAdapt")).elyXrayBody(a);
+      cache.set(k, { at: Date.now(), body });
+      return Response.json(body);
+    } catch {
+      return Response.json({ error: "Elysium did not answer. Try again in a minute." }, { status: 502 });
+    }
+  }
   const old = cache.get(a.toLowerCase());
   if (old && Date.now() - old.at >= TTL && Date.now() - old.at < STALE) {
     void runOnce(a as Address).catch(() => undefined);
@@ -130,4 +142,10 @@ export async function GET(req: Request) {
   } finally {
     g.release();
   }
+}
+
+/** A visitor's read goes ahead of the background warm-ups in the RPC queue; the server's own asks stay behind. */
+export async function GET(req: Request) {
+  const { asRequester } = await import("@/lib/guard");
+  return asRequester(req, () => getAsVisitor(req));
 }

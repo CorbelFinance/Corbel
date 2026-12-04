@@ -704,7 +704,7 @@ function Create({ me, onDone }: { me: { address: string; rdns?: string } | null;
     if (!pool) return;
     let off = false;
     // the pool's base reserve now: half the liquidity in dollars, in base units
-    fetch(`/api/market?token=${pool.token}&w=4`)
+    fetch(`/api/market?token=${pool.token}&w=4&auto=1`)
       .then((r) => r.json())
       .then((j: { reserves?: { base: number } | null; pool?: { id: string } }) => {
         // only when the market read is this very pair; otherwise the line is read from the pair at creation

@@ -8,9 +8,12 @@ import { cx } from "@corbel/ui";
 /** Dark tones a block can carry; neighbours get different ones (by the number in their code). */
 const TONES = ["moss", "ink", "violet", "ember", "ice", "amber"] as const;
 export type InstTone = (typeof TONES)[number];
+/** Tones picked from a code. Never ember: orange is the AI & GPUs colour, so a Trade or Wallet tool must not get it by
+ *  chance. Ember is only set by hand, on AI & GPUs tools. */
+const AUTO = TONES.filter((t) => t !== "ember");
 const toneOf = (code: string): InstTone => {
   const n = Number(code.replace(/\D/g, "")) || 0;
-  return TONES[(n + code.charCodeAt(0)) % TONES.length]!;
+  return AUTO[(n + code.charCodeAt(0)) % AUTO.length]!;
 };
 
 export function Instrument({

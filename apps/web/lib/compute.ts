@@ -21,7 +21,8 @@ export type Model = {
   about: string;
   kind: "text" | "code" | "image" | "audio" | "video" | "vision";
 };
-export type Gpu = { id: string; name: string; vram: number; secure: number | null; community: number | null; lowest: number | null };
+/** stock: the provider's own word on how many are free right now (Low, Medium, High); null when none is. */
+export type Gpu = { id: string; name: string; vram: number; secure: number | null; community: number | null; lowest: number | null; stock?: string | null };
 
 const OR = process.env.MODELS_API_URL ?? "";
 const H = { "user-agent": "Mozilla/5.0", accept: "application/json" };
@@ -91,7 +92,11 @@ function refresh(key: "models" | "gpus", ttl: number) {
 
 export function models() {
   refresh("models", 30 * 60_000);
-  return box.models;
+  const m = box.models;
+  if (!m || !av.price.size) return m;
+  // a model our provider runs is priced at what the provider charges us, never at a cheaper catalogue price
+  // (2026-12-01: the catalogue showed Kimi K3 at $0.19 in, the provider charges $3.30)
+  return { at: m.at, rows: m.rows.map((r) => { const p = av.price.get(norm(r.id)); return p ? { ...r, pin: p.pin, pout: p.pout } : r; }) };
 }
 export function gpus() {
   refresh("gpus", 10 * 60_000);
@@ -104,25 +109,45 @@ export function gpus() {
  * (AI_BASE_URL, AI_API_KEY). Names are matched loosely ("claude-opus-5.5" = "anthropic/claude-opus-5-5");
  * "uncensored" variants are never offered.
  */
-const AV = globalThis as unknown as { __corbelAvail?: { at: number; ids: Set<string>; route: Map<string, string>; busy: boolean; tried: number } };
+type ProviderPrice = { pin: number; pout: number };
+type ProviderModel = { id: string; pricing?: { prompt?: string | number; completion?: string | number; input?: number; output?: number } };
+const AV = globalThis as unknown as { __corbelAvail?: { at: number; ids: Set<string>; route: Map<string, string>; price: Map<string, ProviderPrice>; busy: boolean; tried: number } };
+/** The provider's own price per 1M tokens, when its /models list gives one (per-token strings, or per-1M numbers). */
+function priceOf(m: ProviderModel): ProviderPrice | null {
+  const p = m.pricing;
+  if (!p) return null;
+  const pin = p.prompt != null && p.prompt !== "" ? Number(p.prompt) * 1e6 : Number(p.input);
+  const pout = p.completion != null && p.completion !== "" ? Number(p.completion) * 1e6 : Number(p.output);
+  return Number.isFinite(pin) && Number.isFinite(pout) && (pin > 0 || pout > 0) ? { pin, pout } : null;
+}
 const norm = (s: string) => s.toLowerCase().replace(/^orig\//, "").replace(/^[a-z0-9-]+\//, "").replace(/\./g, "-").replace(/[^a-z0-9-]/g, "");
 /** Fills the lookup from the provider's ids. */
-function setAvail(a: { ids: Set<string>; route: Map<string, string> }, ids: string[]) {
+function setAvail(a: { ids: Set<string>; route: Map<string, string>; price: Map<string, ProviderPrice> }, ids: string[], prices: [string, ProviderPrice][] = []) {
   a.ids = new Set(ids.map(norm));
   // the provider's own id for each model, to send requests under
   a.route = new Map();
   for (const id of ids) if (!a.route.has(norm(id))) a.route.set(norm(id), id);
+  // two provider ids can land on one name: the dearer price wins, so we never charge under what we pay
+  a.price = new Map();
+  for (const [id, p] of prices) {
+    const k = norm(id), cur = a.price.get(k);
+    if (!cur || p.pin + p.pout > cur.pin + cur.pout) a.price.set(k, p);
+  }
 }
 // the last list read is kept on disk, so a restart serves it at once instead of "0 open" while the first read is out
 const av = (AV.__corbelAvail ??= (() => {
-  const a = { at: 0, ids: new Set<string>(), route: new Map<string, string>(), busy: false, tried: 0 };
-  const snap = loadSnap<{ at: number; ids: string[] }>("avail");
-  if (snap?.ids?.length) {
-    setAvail(a, snap.ids);
+  const a = { at: 0, ids: new Set<string>(), route: new Map<string, string>(), price: new Map<string, ProviderPrice>(), busy: false, tried: 0 };
+  const snap = loadSnap<{ at: number; ids: string[]; prices?: [string, ProviderPrice][]; base?: string }>("avail");
+  // a list read from another provider is never served: its ids are not this provider's (2026-12-01, the switch from
+  // the old provider kept its names for an hour)
+  if (snap?.ids?.length && (snap.base ?? "") === (process.env.AI_BASE_URL ?? "")) {
+    setAvail(a, snap.ids, snap.prices ?? []);
     a.at = snap.at;
   }
   return a;
 })());
+// an older process object from before prices were kept: give it an empty map
+av.price ??= new Map();
 
 let availing: Promise<void> | null = null;
 function refreshAvail(): Promise<void> | null {
@@ -135,14 +160,18 @@ function refreshAvail(): Promise<void> | null {
   av.busy = true;
   av.tried = Date.now();
   availing = fetch(`${base.replace(/\/$/, "")}/models`, { headers: { authorization: `Bearer ${key}`, accept: "application/json" }, signal: AbortSignal.timeout(20_000) })
-    .then((r) => (r.ok ? (r.json() as Promise<{ data?: { id: string }[] }>) : null))
+    .then((r) => (r.ok ? (r.json() as Promise<{ data?: ProviderModel[] }>) : null))
     .then((j) => {
-      const ids = (j?.data ?? []).map((m) => m.id).filter((id) => !/uncensored/i.test(id));
+      // "uncensored" and "abliterated" variants are never offered
+      const rows = (j?.data ?? []).filter((m) => !/uncensored|abliterated/i.test(m.id));
+      const ids = rows.map((m) => m.id);
       // an empty or broken answer never wipes a list we already have
       if (!ids.length) return;
-      setAvail(av, ids);
+      const prices = rows.flatMap((m): [string, ProviderPrice][] => { const p = priceOf(m); return p ? [[m.id, p]] : []; });
+      setAvail(av, ids, prices);
       av.at = Date.now();
-      keepSnap("avail", { at: av.at, ids });
+      keepSnap("avail", { at: av.at, ids, prices, base });
+      void probeChat(base, key);
     })
     .catch(() => undefined)
     .finally(() => (av.busy = false));
@@ -189,6 +218,77 @@ export function panelModels(n = 4): string[] {
     if (out.length >= n) break;
   }
   return out;
+}
+
+/**
+ * Models that did not answer the last check. After every read of the list, one tiny request goes to each chat model
+ * (a few tokens, well under a cent for all of them); a model that fails is hidden until a later check passes, so a
+ * visitor never picks a model that is down at the provider.
+ */
+const DOWN = globalThis as unknown as { __corbelDown?: { ids: Set<string>; running: boolean; at: number } };
+const down = (DOWN.__corbelDown ??= { ids: new Set<string>(), running: false, at: 0 });
+async function probeChat(base: string, key: string) {
+  if (down.running) return;
+  down.running = true;
+  try {
+    const ids = [...av.route.values()].filter((id) => !NOT_CHAT.test(id));
+    const failed = new Set<string>();
+    for (let i = 0; i < ids.length; i += 6) {
+      await Promise.all(
+        ids.slice(i, i + 6).map(async (id) => {
+          const ok = await fetch(`${base.replace(/\/$/, "")}/chat/completions`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+            body: JSON.stringify({ model: id, messages: [{ role: "user", content: "Reply with OK." }], max_tokens: 64 }),
+            signal: AbortSignal.timeout(60_000),
+          })
+            .then((r) => r.ok)
+            .catch(() => false);
+          if (!ok) failed.add(norm(id));
+        }),
+      );
+    }
+    down.ids = failed;
+    down.at = Date.now();
+  } finally {
+    down.running = false;
+  }
+}
+
+/** Provider ids that are not chat models: filters, decision engines, embeddings, speech and pictures. */
+const NOT_CHAT = /privacy-filter|embed|rerank|asr|ocr|whisper|tts|image|flux|uncensored|abliterated|^typesafe\/|^levanto\//i;
+export type ChatModel = { id: string; name: string; maker: string; ctx: number; kind: Model["kind"]; pin: number; pout: number };
+/**
+ * Every chat model our provider runs, priced at what it charges us. The catalogue gives the name, maker and context
+ * where it knows the model; a model only the provider lists gets a name made from its id. The id is the provider's own,
+ * so what a visitor picks is exactly what is sent.
+ */
+export function providerChatModels(): ChatModel[] {
+  refreshAvail();
+  // the first check runs as soon as a list is there (also after a restart), then once an hour
+  const base = process.env.AI_BASE_URL, key = process.env.AI_API_KEY;
+  if (base && key && av.route.size && !down.running && Date.now() - down.at > 3600_000) void probeChat(base, key);
+  const cat = new Map((box.models?.rows ?? []).map((r) => [norm(r.id), r]));
+  const seen = new Set<string>();
+  const out: ChatModel[] = [];
+  for (const id of av.route.values()) {
+    const k = norm(id);
+    if (NOT_CHAT.test(id) || seen.has(k) || down.ids.has(k)) continue;
+    const price = av.price.get(k);
+    const c = cat.get(k);
+    if (!price && !c) continue; // no price we can charge by: not offered
+    seen.add(k);
+    const maker = (id.split("/")[0] ?? "").toLowerCase().replace(/-ai$/, "").replace(/^qwen$/, "qwen");
+    const name = c?.name ?? (id.split("/").pop() ?? id).replace(/-/g, " ").replace(/\b([a-z])/g, (x) => x.toUpperCase());
+    out.push({ id, name, maker: c?.maker ?? maker, ctx: c?.ctx ?? 0, kind: c?.kind ?? "text", pin: price?.pin ?? c!.pin, pout: price?.pout ?? c!.pout });
+  }
+  return out;
+}
+
+/** Every provider model id we run (refreshes the list in the background). */
+export function providerIds(): string[] {
+  refreshAvail();
+  return [...av.route.values()];
 }
 
 /** A small, fast model we run, for short machine-written briefs (launch watch). Null when none is open. */

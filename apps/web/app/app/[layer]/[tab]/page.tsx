@@ -1,13 +1,15 @@
 import { notFound } from "next/navigation";
 import { FACTS, FLAGS, LAYERS, factText, layerById, type FactKey } from "@corbel/config";
-import { Rich, WhatCanGoWrong } from "@corbel/ui";
-import { LayerBar } from "@/components/app/Frame";
+import { Rich } from "@corbel/ui";
+import { PageHead } from "@/components/v2/PageHead";
+import { toolOf } from "@/components/v2/nav";
 import { SoonGate } from "@/components/app/SoonGate";
 
 /** Tabs that describe contracts not deployed yet: shown behind an "opens soon" card. */
-const SOON = new Set(["filler-desk", "alerts", "launch-dashboard", "shield-rules", "stock-desk"]);
+const SOON = new Set(["alerts", "launch-dashboard", "shield-rules"]);
 /** Closed tools whose data must not load even behind the blur. */
-const HIDDEN = new Set(["stock-desk"]);
+// the stock desk: it only reads the shared stock list (lib/stockDesk)
+const HIDDEN = new Set<string>([]);
 import { TabWidget } from "@/components/app/Widgets";
 
 export const dynamicParams = false;
@@ -33,18 +35,24 @@ export default async function TabPage({ params }: { params: Promise<{ layer: str
   const status = FLAGS[l.id];
   // tools that are the page: no page title or intro above them, like a trading app
   const app = !!t.widget && t.widget !== "steps";
+  const path = `/app/${l.id}/${t.id}`;
+  const hit = toolOf(path);
+  const soon = status === "soon" || (!!t.widget && SOON.has(t.widget));
+  // trade and stocks screens start with the tool itself (stocks carry their own workspace bar), like a trading app
+  const trading = (l.id === "trade" || l.id === "stocks") && app && !soon;
+  // pages outside the menu (a layer's overview or risk page) keep their own title and first line
+  const line = hit ? undefined : (t.body[0]?.replace(/\{\{(\w+)\}\}/g, (_, k: string) => (k in FACTS ? factText(k as FactKey) : "")) ?? l.title);
   return (
     // Agents wear violet as their own colour, as AI wears orange
     <div className={l.id === "agents" ? "agents-zone" : l.id === "trade" ? "trade-zone" : undefined}>
-      <LayerBar num={l.num} name={l.name} line={l.title} status={status} layer={l.id} tabs={l.tabs.map((x) => ({ id: x.id, label: x.label, step: x.step, soon: status === "soon" || (!!x.widget && SOON.has(x.widget)) }))} current={t.id} />
+      {/* one head for every tool: where you are, the name, one line, its modes and the trust line;
+          trade screens start with the tool itself, like every trading terminal, and keep the trust line in the status bar */}
+      {trading ? <h1 className="sr-only">{t.label}</h1> : <PageHead path={path} title={hit ? undefined : t.label} line={line} risks={t.id === "risk" ? [] : l.risks} status={soon ? "soon" : status === "preview" ? "preview" : "live"} />}
 
-      <section aria-labelledby="tab-title" className={app ? "mt-0" : "mt-9"}>
-        <h1 id="tab-title" className={app ? "sr-only" : "font-display text-4xl tracking-tight sm:text-5xl"}>
-          {t.label}
-        </h1>
-        {!app && t.body.length > 0 && (
-          <div className="mt-4 max-w-2xl space-y-2 text-base leading-relaxed text-muted [&_strong]:font-medium [&_strong]:text-text">
-            {t.body.map((b) => (
+      <section aria-label={t.label} className="mt-0">
+        {!app && t.body.length > 1 && (
+          <div className="mt-2 max-w-2xl space-y-2 text-base leading-relaxed text-muted [&_strong]:font-medium [&_strong]:text-text">
+            {t.body.slice(1).map((b) => (
               <p key={b}>
                 <Rich text={b} />
               </p>
@@ -52,7 +60,7 @@ export default async function TabPage({ params }: { params: Promise<{ layer: str
           </div>
         )}
         {t.widget && (
-          <div className={app ? "mt-4" : "mt-8"}>
+          <div className={app ? "mt-2" : "mt-6"}>
             {status === "soon" || SOON.has(t.widget) ? (
               <SoonGate name={t.label === "Overview" ? l.name : t.label} line={l.title} what={t.body} docs={`/layers/${l.id}`}>
                 {HIDDEN.has(t.widget) ? <div className="min-h-[34rem] border border-line" /> : <TabWidget kind={t.widget} layer={l} />}
@@ -69,7 +77,6 @@ export default async function TabPage({ params }: { params: Promise<{ layer: str
         )}
       </section>
 
-      {t.id !== "risk" && <WhatCanGoWrong items={l.risks} />}
     </div>
   );
 }

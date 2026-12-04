@@ -60,14 +60,16 @@ async function each<T, R>(items: T[], lanes: number, fn: (x: T) => Promise<R>): 
 
 const clean = (s: unknown) => (typeof s === "string" ? s.replace(/[^\p{L}\p{N} $._-]/gu, "").slice(0, 24) : "") || "?";
 
-export async function readApprovals(client: PublicClient, owner: Address, opts: { maxWindows?: number; names?: Record<string, string> } = {}): Promise<Approvals> {
+export async function readApprovals(client: PublicClient, owner: Address, opts: { maxWindows?: number; names?: Record<string, string>; window?: number } = {}): Promise<Approvals> {
   const t0 = Date.now();
   const maxWindows = opts.maxWindows ?? 40;
   const names = { ...KNOWN, ...Object.fromEntries(Object.entries(opts.names ?? {}).map(([k, v]) => [k.toLowerCase(), v])) };
   const head = await client.getBlockNumber();
   const me = pad(owner.toLowerCase() as Hex, { size: 32 });
   const windows: [bigint, bigint][] = [];
-  for (let hi = head; hi > 0n && windows.length < maxWindows; hi -= BigInt(LOG_WINDOW)) windows.push([hi - BigInt(LOG_WINDOW) + 1n > 0n ? hi - BigInt(LOG_WINDOW) + 1n : 0n, hi]);
+  // a node that serves wide log ranges (Elysium) passes a wider window, so the whole chain is read in a few calls
+  const W = BigInt(opts.window ?? LOG_WINDOW);
+  for (let hi = head; hi > 0n && windows.length < maxWindows; hi -= W) windows.push([hi - W + 1n > 0n ? hi - W + 1n : 0n, hi]);
   const pairs = new Map<string, { token: Address; spender: Address }>();
   const held = new Set<string>();
   await each(windows, 4, async ([lo, hi]) => {

@@ -20,7 +20,7 @@ export const BRAND = {
   /** Public contact address (forwarded; the destination inbox is never shown). */
   email: "contact@corbel.finance",
   /** Community channels. null = not open yet: the site shows "Soon" and links nowhere. */
-  social: { telegram: "https://t.me/corbelfinance" as string | null, x: "https://x.com/corbelfinance" as string | null, github: "https://github.com/CorbelFinance/corbel" as string | null, chart: null as string | null },
+  social: { telegram: "https://t.me/CorbelChannel" as string | null, x: "https://x.com/corbelfinance" as string | null, github: "https://github.com/CorbelFinance/corbel" as string | null, chart: null as string | null },
   domains: {
     site: "corbel.finance",
     app: "app.corbel.finance",

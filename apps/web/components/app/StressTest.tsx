@@ -6,6 +6,7 @@
  * back the falling side). The exit check sells the biggest token holdings into their pools right now, to show
  * how much of the spot value a real sale pays before any fall.
  */
+import { useUnits } from "./useNet";
 import { useCallback, useMemo, useState } from "react";
 import { cx } from "@corbel/ui";
 import { Bay, CountUp, SubTabs } from "./Bay";
@@ -15,6 +16,7 @@ import { WalletPick } from "./WalletPick";
 import { StressIdle, TryWallets } from "./WalletIdle";
 import { linesOf, usd, usePortfolio, type Line } from "./walletData";
 import { useEffect } from "react";
+import { Reading } from "./wallet/Reading";
 
 type Lp = { positions: { token: string; symbol: string; base: string; value: number }[] };
 const PRESETS = [
@@ -26,6 +28,7 @@ const PRESETS = [
 const pct = (v: number) => `${v > 0 ? "−" : ""}${v}%`;
 
 export function StressTest() {
+  const U = useUnits();
   const [addr, setAddr] = useState<string | null>(null);
   const { p, err, busy } = usePortfolio(addr ? `/api/portfolio?address=${addr}` : null);
   const [s, setS] = useState<{ eth: number; stock: number; token: number }>({ eth: 30, stock: 5, token: 40 });
@@ -49,13 +52,13 @@ export function StressTest() {
   }, [addr]);
 
   const v = useMemo(() => (p ? linesOf(p) : null), [p]);
-  const mult = useCallback((l: { kind: Line["kind"]; symbol: string }) => (l.symbol === "USDG" ? 1 : l.kind === "base" ? 1 - s.eth / 100 : l.kind === "stock" ? 1 - s.stock / 100 : 1 - s.token / 100), [s]);
+  const mult = useCallback((l: { kind: Line["kind"]; symbol: string }) => (l.symbol === "USDG" || l.symbol === "USDC" ? 1 : l.kind === "base" ? 1 - s.eth / 100 : l.kind === "stock" ? 1 - s.stock / 100 : 1 - s.token / 100), [s]);
   const rows = useMemo(() => {
     if (!v) return [];
     const out = v.lines.filter((l) => l.usd > 0.5).map((l) => ({ ...l, after: l.usd * mult(l), lp: false }));
     for (const x of lp?.positions ?? []) {
       const rTok = 1 - s.token / 100;
-      const rBase = x.base === "USDG" ? 1 : 1 - s.eth / 100;
+      const rBase = x.base === "USDG" || x.base === "USDC" ? 1 : 1 - s.eth / 100;
       out.push({ token: x.token, symbol: `${x.symbol}/${x.base} LP`, name: "Pool share", amount: 0, usd: x.value, kind: "token", after: x.value * Math.sqrt(Math.max(0, rTok * rBase)), lp: true });
     }
     return out.sort((a, b) => b.usd - a.usd);
@@ -84,7 +87,7 @@ export function StressTest() {
       title="Stress test a wallet"
       busy={busy}
       right={v ? <SubTabs label="View" value={view} onChange={setView} tabs={[{ id: "bars", label: "Bars" }, { id: "table", label: "Table" }]} /> : undefined}
-      foot={<span>Spot values from each token&apos;s ETH pool. A real sale pays less in a thin pool: run the exit check.</span>}
+      foot={<span>{`Spot values from each token's ${U.native} pool. A real sale pays less in a thin pool: run the exit check.`}</span>}
     >
       <WalletPick onPick={pick} busy={busy} cta="Load the wallet" />
       {!addr && <TryWallets onPick={pick} />}
@@ -97,7 +100,7 @@ export function StressTest() {
             value={`${(((after - before) / before) * 100).toFixed(0)}%`}
             valueLabel={`${usd(after)} left of ${usd(before)}`}
             facts={[
-              ["ETH and WETH", pct(s.eth)],
+              [`${U.native} and ${U.wrapped}`, pct(s.eth)],
               ["Stock tokens", pct(s.stock)],
               ["Other tokens", pct(s.token)],
               ["Holdings", rows.length],
@@ -119,7 +122,7 @@ export function StressTest() {
           </div>
           {(
             [
-              ["eth", "ETH and WETH", 90],
+              ["eth", `${U.native} and ${U.wrapped}`, 90],
               ["stock", "Stock tokens", 60],
               ["token", "Other tokens", 95],
             ] as const
@@ -132,7 +135,7 @@ export function StressTest() {
               <input type="range" min={0} max={mx} step={5} value={s[k]} onChange={(e) => (setS({ ...s, [k]: Number(e.target.value) }), setPreset("custom"))} className="mt-1 w-full" />
             </label>
           ))}
-          <p className="text-[12px] text-muted">USDG holds at one dollar. LP falls by the square root of its pair&apos;s move.</p>
+          <p className="text-[12px] text-muted">{`${U.usd} holds at one dollar. LP falls by the square root of its pair's move.`}</p>
           {v && (
             <div className="rounded-xl bg-(--bay-bg) p-3">
               <p className="text-[12px] text-muted">After the fall</p>
@@ -147,7 +150,7 @@ export function StressTest() {
 
         <div key={view} className="pane-in min-w-0 px-5 py-5">
           {!addr && <StressIdle s={s} />}
-          {addr && !v && !err && <p className="caret py-14 text-center font-mono text-[13px] text-muted">Scanning transfers for {short(addr)}</p>}
+          {addr && !v && !err && <Reading bare addr={addr} parts={[{ k: "Holdings and prices", line: "every token it holds, at its pool price, before any shock", done: false }]} />}
           {v && rows.length === 0 && <p className="py-14 text-center text-[13px] text-muted">Nothing with a price in this wallet.</p>}
           {v && rows.length > 0 && view === "bars" && (
             <ul className="space-y-2.5">
@@ -169,26 +172,50 @@ export function StressTest() {
             </ul>
           )}
           {v && rows.length > 0 && view === "table" && (
-            <table className="w-full text-left text-[12.5px]">
+            <table className="wd-rows">
               <thead>
-                <tr className="text-[12px] text-muted">
-                  {["Asset", "Now", "After", "Change", "Sale pays now"].map((h, i) => (
-                    <th key={h} className={cx("py-1.5 font-normal", i > 0 && "text-right")}>
+                <tr>
+                  {["Asset", "Now → after", "Change", "Sale pays now"].map((h, i) => (
+                    <th key={h} className={cx(i > 0 && "text-right")}>
                       {h}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
-                  <tr key={r.token + r.symbol} className="border-t border-(--bay-edge)">
-                    <td className="py-1.5 text-text">{r.symbol}</td>
-                    <td className="py-1.5 text-right tabular-nums text-muted">{usd(r.usd)}</td>
-                    <td className="py-1.5 text-right tabular-nums text-text">{usd(r.after)}</td>
-                    <td className={cx("py-1.5 text-right tabular-nums", r.after < r.usd ? "text-flesh" : "text-muted")}>{r.usd ? `${(((r.after - r.usd) / r.usd) * 100).toFixed(1)}%` : "—"}</td>
-                    <td className="py-1.5 text-right tabular-nums text-muted">{exits[r.token] === undefined ? "—" : exits[r.token] === null ? "no route" : usd(exits[r.token]!)}</td>
-                  </tr>
-                ))}
+                {rows.map((r) => {
+                  const ch = r.usd ? (r.after - r.usd) / r.usd : 0;
+                  const ex = exits[r.token];
+                  return (
+                    <tr key={r.token + r.symbol}>
+                      <td>
+                        <span className="flex items-center gap-2.5">
+                          <TokenAvatar address={r.token} symbol={r.symbol} size={26} stock={r.kind === "stock"} />
+                          <span className="min-w-0">
+                            <span className="block font-medium text-text">{r.symbol}</span>
+                            <span className="sub">{r.lp ? "LP position" : r.kind === "stock" ? "stock token" : r.kind === "base" ? "base asset" : "token"}</span>
+                          </span>
+                        </span>
+                      </td>
+                      <td className="num min-w-[9rem]">
+                        <span className="text-(--stx-muted)">{usd(r.usd)}</span>
+                        <span className="text-(--stx-dim)">{" → "}</span>
+                        <span className="text-text">{usd(r.after)}</span>
+                        <span className="wd-bar ml-auto mt-1.5 block w-32">
+                          <i style={{ width: `${(r.usd / max) * 100}%`, background: "rgba(255,69,96,0.35)" }} />
+                          <i style={{ width: `${(r.after / max) * 100}%`, background: "var(--stx-acc)" }} />
+                        </span>
+                      </td>
+                      <td className="num">
+                        <span className="wd-tag" data-tone={ch < -0.25 ? "bad" : ch < 0 ? "mid" : "dim"}>{r.usd ? `${(ch * 100).toFixed(1)}%` : "—"}</span>
+                      </td>
+                      <td className="num">
+                        {ex === undefined ? "—" : ex === null ? <span className="wd-tag" data-tone="bad">no route</span> : usd(ex)}
+                        <span className="sub">{ex === undefined ? "run the exit check" : ex === null ? "cannot be sold" : r.usd ? `${Math.round((ex / r.usd) * 100)}% of the price shown` : " "}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

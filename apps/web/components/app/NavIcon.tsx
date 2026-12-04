@@ -12,6 +12,8 @@ const P: Record<string, string> = {
   launch: "M14 4c3 1 5 3 6 6l-6 6-6-6 6-6ZM8 10l-3 1-1 3 4-1M14 16l-1 3-3 1 1-4M15.5 8.5h0",
   // chip / agent
   agents: "M8 8h8v8H8zM10 4v4m4-4v4m-4 8v4m4-4v4M4 10h4m-4 4h4m8-4h4m-4 4h4",
+  // two linked chains: a second network
+  elysium: "M9 15 15 9M10 6.5l1.5-1.5a4 4 0 0 1 5.7 5.7L15.5 12.5M8.5 11.5 6.8 13.2a4 4 0 0 0 5.7 5.7L14 17.4",
   // shield
   shield: "M12 3 5 6v5c0 4.5 3 8 7 10 4-2 7-5.5 7-10V6l-7-3Zm-3 9 2 2 4-4",
   // a wallet with a clasp

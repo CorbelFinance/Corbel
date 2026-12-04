@@ -46,9 +46,13 @@ export interface Hop {
   /** fee in hundredths of a basis point (v4 style); null when the pool sets it per swap */
   fee: number | null;
   hooked: boolean;
+  /** a v4 pool's full key, so the route can be signed exactly as quoted */
+  key?: { currency0: string; currency1: string; fee: number; tickSpacing: number; hooks: string };
 }
 export interface RouteResult {
   hops: Hop[];
+  /** a split: the amount shared between two pools of the same pair, each a one-hop v4 swap (hops lists both pools) */
+  parts?: { share: number; amountIn: string; amountOut: string; hop: Hop }[];
   amountOut: string | null;
   gas: number | null;
   ok: boolean;
@@ -167,7 +171,7 @@ export async function quote(client: PublicClient, fromAddr: Address, toAddr: Add
   const t0 = Date.now();
   const [from, to, block, gasPrice] = await Promise.all([assetMeta(client, fromAddr), assetMeta(client, toAddr), client.getBlockNumber(), client.getGasPrice()]);
   const routes: RouteResult[] = [];
-  const strip = (h: Hop & { key?: PoolKey }): Hop => ({ venue: h.venue, pool: h.pool, from: h.from, to: h.to, fee: h.fee, hooked: h.hooked });
+  const strip = (h: Hop & { key?: PoolKey }): Hop => ({ venue: h.venue, pool: h.pool, from: h.from, to: h.to, fee: h.fee, hooked: h.hooked, ...(h.key ? { key: { currency0: h.key.currency0, currency1: h.key.currency1, fee: Number(h.key.fee), tickSpacing: Number(h.key.tickSpacing), hooks: h.key.hooks } } : {}) });
 
   // direct
   for (const { h, pre, r } of await bestHop(client, from.address, to.address, amountIn, index))
@@ -187,6 +191,43 @@ export async function quote(client: PublicClient, fromAddr: Address, toAddr: Add
     routes.push({ hops: [...first.pre, strip(first.h), ...second.pre, strip(second.h)], amountOut: second.r.out!.toString(), gas: (first.r.gas ?? 0) + (second.r.gas ?? 0), ok: true, reason: null });
   }
 
+  // the same pools in the same order is one route, kept once (the index can list a pool under two pairs)
+  const seen = new Set<string>();
+  const kept = routes.filter((r) => {
+    const sig = r.hops.map((h) => `${h.venue}:${h.pool}`.toLowerCase()).join(">");
+    if (seen.has(sig)) return false;
+    seen.add(sig);
+    return true;
+  });
+  routes.splice(0, routes.length, ...kept);
+
+  // a split between the two deepest one-hop v4 pools, when both carry real liquidity and sharing pays more
+  const singles = routes.filter((r) => r.ok && r.amountOut && r.hops.length === 1 && r.hops[0]!.venue === "v4" && r.hops[0]!.key).sort((a, b) => (BigInt(b.amountOut!) > BigInt(a.amountOut!) ? 1 : -1));
+  if (singles.length >= 2 && BigInt(singles[1]!.amountOut!) * 5n >= BigInt(singles[0]!.amountOut!)) {
+    const [ra, rb] = [singles[0]!, singles[1]!];
+    const ha = { ...ra.hops[0]!, key: ra.hops[0]!.key as unknown as PoolKey }, hb = { ...rb.hops[0]!, key: rb.hops[0]!.key as unknown as PoolKey };
+    let top: { f: number; a: bigint; b: bigint; inA: bigint } | null = null;
+    for (const f of [25, 50, 75]) {
+      const inA = (amountIn * BigInt(f)) / 100n, inB = amountIn - inA;
+      const [oa, ob] = await Promise.all([runHop(client, ha, inA), runHop(client, hb, inB)]);
+      if (oa.out === null || ob.out === null) continue;
+      if (!top || oa.out + ob.out > top.a + top.b) top = { f, a: oa.out, b: ob.out, inA };
+    }
+    // worth it only when it beats the best single pool by more than a tenth of a percent
+    if (top && (top.a + top.b) * 1000n > BigInt(ra.amountOut!) * 1001n) {
+      routes.push({
+        hops: [strip(ha as Hop & { key?: PoolKey }), strip(hb as Hop & { key?: PoolKey })],
+        parts: [
+          { share: top.f / 100, amountIn: top.inA.toString(), amountOut: top.a.toString(), hop: strip(ha as Hop & { key?: PoolKey }) },
+          { share: 1 - top.f / 100, amountIn: (amountIn - top.inA).toString(), amountOut: top.b.toString(), hop: strip(hb as Hop & { key?: PoolKey }) },
+        ],
+        amountOut: (top.a + top.b).toString(),
+        gas: (ra.gas ?? 0) + (rb.gas ?? 0),
+        ok: true,
+        reason: null,
+      });
+    }
+  }
   let best: number | null = null;
   routes.forEach((r, i) => {
     if (r.ok && (best === null || BigInt(r.amountOut!) > BigInt(routes[best]!.amountOut!))) best = i;
@@ -195,7 +236,7 @@ export async function quote(client: PublicClient, fromAddr: Address, toAddr: Add
   // price impact: the same route at 1/1000 size
   let impact: number | null = null;
   if (best !== null) {
-    const r = routes[best]!;
+    const r = routes[best]!.parts ? (singles[0] ?? routes[best]!) : routes[best]!;
     const tiny = amountIn / 1000n > 0n ? amountIn / 1000n : 1n;
     let amt: bigint | null = tiny;
     for (const h of r.hops) {

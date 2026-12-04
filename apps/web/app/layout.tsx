@@ -47,7 +47,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             __html:
               // the intro plays on arrival and on reload; a click from one page of the site to another skips it
               // (the site sends no referrer, so a page marks the moment it is left)
-              "document.documentElement.classList.add('js');try{var n=performance.getEntriesByType('navigation')[0],l=+sessionStorage.getItem('corbel.left')||0;if(n&&n.type!=='reload'&&Date.now()-l<8000)document.documentElement.classList.add('intro-seen');addEventListener('pagehide',function(){sessionStorage.setItem('corbel.left',String(Date.now()))})}catch(e){}",
+              "document.documentElement.classList.add('js');if(location.pathname!=='/')document.documentElement.classList.add('intro-seen');try{var n=performance.getEntriesByType('navigation')[0],l=+sessionStorage.getItem('corbel.left')||0;if(n&&n.type!=='reload'&&Date.now()-l<8000)document.documentElement.classList.add('intro-seen');addEventListener('pagehide',function(){sessionStorage.setItem('corbel.left',String(Date.now()))})}catch(e){}",
           }}
         />
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: PREFS_SCRIPT }} />

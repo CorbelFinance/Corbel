@@ -1,15 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { MailLink } from "./NoMangle";
 
 /** The contact address as a mail link, with a copy button beside it (copy works without a mail app). */
 export function CopyMail({ email }: { email: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="mt-3 flex flex-wrap items-center gap-3">
-      <a href={`mailto:${email}`} className="font-mono text-sm text-text underline decoration-line underline-offset-4 transition-colors hover:text-leaf hover:decoration-leaf">
-        {email}
-      </a>
+      <MailLink email={email} className="font-mono text-sm text-text underline decoration-line underline-offset-4 transition-colors hover:text-leaf hover:decoration-leaf" />
       <button
         type="button"
         onClick={() => {

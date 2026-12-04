@@ -8,13 +8,15 @@ import { Fragment, useEffect, useState } from "react";
 import { cx } from "@corbel/ui";
 import { CopyButton } from "@/components/docs/CopyButton";
 import { short } from "./kit";
-import { AgentHire } from "./AgentHire";
+import { AgentHire, type HirePreset } from "./AgentHire";
+import { useUnits } from "./useNet";
 
 type A = { agent: string; mandates: number; trades: number; refused: number; bonded: number; lost: number; frozen: number };
 type R = { block: string; mandates: number; agents: A[]; error?: string };
 const SCAN = "https://robinhoodchain.blockscout.com/address/";
 
-export function AgentRegistry() {
+export function AgentRegistry({ preset }: { preset?: HirePreset } = {}) {
+  const U = useUnits();
   const [r, setR] = useState<R | null>(null);
   const [hire, setHire] = useState<string | null>(null);
   useEffect(() => {
@@ -51,8 +53,8 @@ export function AgentRegistry() {
                   <td className="px-4 py-2 text-text">{a.mandates}</td>
                   <td className="px-4 py-2 text-leaf">{a.trades}</td>
                   <td className={cx("px-4 py-2", a.refused ? "text-flesh" : "text-muted")}>{a.refused}</td>
-                  <td className="px-4 py-2 text-text">{`${a.bonded.toFixed(2)} USDG`}</td>
-                  <td className={cx("px-4 py-2", a.lost ? "text-flesh" : "text-muted")}>{`${a.lost.toFixed(2)} USDG`}</td>
+                  <td className="px-4 py-2 text-text">{`${a.bonded.toFixed(2)} ${U.usd}`}</td>
+                  <td className={cx("px-4 py-2", a.lost ? "text-flesh" : "text-muted")}>{`${a.lost.toFixed(2)} ${U.usd}`}</td>
                   <td className="px-4 py-2 text-right">
                     <span className="inline-flex items-center gap-2">
                       <CopyButton text={a.agent} />
@@ -67,7 +69,7 @@ export function AgentRegistry() {
                 {hire === a.agent && (
                   <tr>
                     <td colSpan={7} className="p-0">
-                      <AgentHire agent={a.agent} onClose={() => setHire(null)} />
+                      <AgentHire agent={a.agent} onClose={() => setHire(null)} preset={preset} />
                     </td>
                   </tr>
                 )}

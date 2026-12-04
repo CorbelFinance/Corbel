@@ -5,7 +5,6 @@
  * live catalogue (/api/compute?what=models); while the open list is not read yet it says so instead of a zero.
  */
 import { useEffect, useState } from "react";
-import { FULL_MODELS } from "@corbel/config";
 import { Verdict } from "../app/kit";
 
 type Row = { id: string; name: string; pin: number; pout: number; kind: string; avail?: boolean; media?: boolean };
@@ -57,11 +56,11 @@ export function ModelsVerdict() {
           ...(d.provider ? ([["Makers open", makers]] as [string, number][]) : []),
           ...(cheap ? ([["Cheapest open", `${cheap.name}`]] as [string, string][]) : []),
           ...(cheap ? ([["Its price", `$${cheap.pin.toFixed(2)} in · $${cheap.pout.toFixed(2)} out per 1M`]] as [string, string][]) : []),
-          ["Full holders", `${FULL_MODELS} models`],
+          ["Full holders", "Every model"],
         ]}
       >
         {d.provider
-          ? `${openAll} models are open right now, ${open.length} of them for chat, from ${makers} makers. Full holders get ${FULL_MODELS}: text, pictures, video, voice and music.`
+          ? `${openAll} models are open right now, ${open.length} of them for chat, from ${makers} makers.`
           : `The catalogue prices ${all} models; which ones are open is being read now.`}
       </Verdict>
   );

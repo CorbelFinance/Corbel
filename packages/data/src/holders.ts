@@ -48,9 +48,15 @@ export interface Holders {
 
 type Log = { topics: string[]; data: `0x${string}`; blockNumber: string; transactionHash: string };
 
+/** A token with more transfers than this is too busy for a holders read: its answer would not fit the server. */
+const MAX_TRANSFERS = 250_000;
+
 export async function readHolders(client: PublicClient, tokenIn: Address, opts: { poolBlock?: number | null; pools?: string[]; creator?: string | null; windows?: number } = {}): Promise<Holders> {
   const t0 = Date.now();
   const token = getAddress(tokenIn);
+  // base assets have millions of transfers: their holders are not a signal, and reading them sent 10+ MB answers
+  // around the RPC queue again and again, stalling quotes for everyone (2026-11-30)
+  if (token.toLowerCase() === RH.WETH.toLowerCase() || token.toLowerCase() === RH.USDG.toLowerCase()) throw new Error("holders: not read for a base asset");
   const [head, supplyRaw, dec] = await Promise.all([
     client.getBlockNumber().then(Number),
     client.readContract({ address: token, abi: ERC20, functionName: "totalSupply" }) as Promise<bigint>,
@@ -64,38 +70,52 @@ export async function readHolders(client: PublicClient, tokenIn: Address, opts: 
   const ranges: { fromBlock: `0x${string}`; toBlock: `0x${string}` }[] = [];
   for (let to = head; to >= from; to -= LOG_WINDOW) ranges.push({ fromBlock: toHex(Math.max(from, to - LOG_WINDOW + 1)), toBlock: toHex(to) });
   // a busy token returns too many logs for one window: the RPC refuses, so the window is split in halves
+  // a token this busy is given up after a few refused windows, instead of halving 60 windows six times each
+  // 6 refusals were too few for the busiest stock tokens: every read of NVDA or SPY failed (3 Dec 2026). 48 refusals
+  // and 8 halvings reach ~100-block pieces; MAX_TRANSFERS still bounds the whole read.
+  let refused = 0, pre = 0;
   const read = async (from: number, to: number, depth = 0): Promise<Log[]> => {
+    if (refused > 48) throw new Error("holders: too many transfers to read");
+    if (depth < pre && to > from) {
+      const mid = Math.floor((from + to) / 2);
+      return [...(await read(from, mid, depth + 1)), ...(await read(mid + 1, to, depth + 1))];
+    }
     try {
       return (await client.request({ method: "eth_getLogs", params: [{ fromBlock: toHex(from), toBlock: toHex(to), address: token, topics: [TRANSFER] }] } as never)) as Log[];
     } catch (e) {
-      if (depth >= 6 || to <= from) throw e;
+      refused++;
+      pre = Math.max(pre, depth + 1);
+      if (depth >= 8 || to <= from || refused > 48) throw e;
       const mid = Math.floor((from + to) / 2);
       return [...(await read(from, mid, depth + 1)), ...(await read(mid + 1, to, depth + 1))];
     }
   };
-  const logs: Log[] = [];
-  for (let i = 0; i < ranges.length; i += 6) {
-    const got = await Promise.all(ranges.slice(i, i + 6).map((r) => read(Number(r.fromBlock), Number(r.toBlock))));
-    for (const g of got) logs.push(...g);
-  }
-  logs.sort((a, b) => Number(a.blockNumber) - Number(b.blockNumber));
-
+  // each window is folded into the totals as it arrives and then dropped: keeping every log of a busy token (60
+  // windows of 10+ MB) and several such reads at once ran the server out of memory every few minutes (2026-12-02)
   const pools = new Set((opts.pools ?? []).map((p) => p.toLowerCase()).concat(RH.V4_POOL_MANAGER.toLowerCase()));
   const net = new Map<string, bigint>(), bought = new Map<string, bigint>(), sold = new Map<string, bigint>();
   const firstBuy = new Map<string, number>();
-  let minted: string | null = null;
+  let minted: string | null = null, mintedAt = Infinity, seen = 0;
   const add = (m: Map<string, bigint>, k: string, v: bigint) => m.set(k, (m.get(k) ?? 0n) + v);
-  for (const l of logs) {
-    const f = `0x${l.topics[1]!.slice(26)}`.toLowerCase(), t = `0x${l.topics[2]!.slice(26)}`.toLowerCase();
-    const v = BigInt(l.data);
-    add(net, f, -v);
-    add(net, t, v);
-    if (f === ZERO && !minted && t !== ZERO) minted = t;
-    if (pools.has(f)) {
-      add(bought, t, v);
-      if (!firstBuy.has(t)) firstBuy.set(t, Number(l.blockNumber));
+  const fold = (logs: Log[]) => {
+    seen += logs.length;
+    if (seen > MAX_TRANSFERS) throw new Error("holders: too many transfers to read");
+    for (const l of logs) {
+      const f = `0x${l.topics[1]!.slice(26)}`.toLowerCase(), t = `0x${l.topics[2]!.slice(26)}`.toLowerCase();
+      const v = BigInt(l.data), b = Number(l.blockNumber);
+      add(net, f, -v);
+      add(net, t, v);
+      if (f === ZERO && t !== ZERO && b < mintedAt) (minted = t), (mintedAt = b);
+      if (pools.has(f)) {
+        add(bought, t, v);
+        if (b < (firstBuy.get(t) ?? Infinity)) firstBuy.set(t, b);
+      }
+      if (pools.has(t)) add(sold, f, v);
     }
-    if (pools.has(t)) add(sold, f, v);
+  };
+  for (let i = 0; i < ranges.length; i += 3) {
+    const got = await Promise.all(ranges.slice(i, i + 3).map((r) => read(Number(r.fromBlock), Number(r.toBlock))));
+    for (const g of got) fold(g);
   }
   // candidates: the largest net receivers plus anyone the pool paid, then their real balances
   const cands = [...new Set([...[...net.entries()].sort((a, b) => (b[1] > a[1] ? 1 : -1)).slice(0, 70).map(([a]) => a), ...[...bought.keys()].slice(0, 30), ...(opts.creator ? [opts.creator.toLowerCase()] : []), ...(minted ? [minted] : [])])].filter((a) => a !== ZERO);

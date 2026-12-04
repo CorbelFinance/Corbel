@@ -26,8 +26,9 @@ const GROUPS: Group[] = [
       { href: "/app/trade/many", title: "Sell many", text: "Clear small holdings into ETH, one by one" },
       { href: "/app/trade/whales", title: "Big swaps", text: "Largest swaps and the wallets behind them" },
       { href: "/app/trade/orders", title: "Orders", text: "Limit, stop, DCA and TWAP" },
-      { href: "/app/trade/noeth", title: "Swap without ETH", text: "Gas paid in the token you sell" },
       { href: "/app/trade/filler", title: "Filler desk", text: "How keepers fill orders", tag: "spec" },
+      { href: "/app/trade/kit", title: "Trading kit", text: "PnL, size, DCA, slippage, gas, market cap" },
+      { href: "/app/trade/columns", title: "Launch columns", text: "New, about to graduate, graduated" },
     ],
   },
   {
@@ -35,11 +36,9 @@ const GROUPS: Group[] = [
     label: "Check",
     match: ["/app/trust"],
     items: [
-      { href: "/app/trust/check", title: "Token check", text: "Seven checks before you buy" },
+      { href: "/app/trust/check", title: "Corbel Check", text: "A token, its creator or any address" },
       { href: "/app/trust/radar", title: "Radar", text: "New pools, newest first" },
       { href: "/app/trust/launches", title: "Launch analytics", text: "Who launches, where, what survives" },
-      { href: "/app/trust/creator", title: "Creator dossier", text: "Every token one wallet launched" },
-      { href: "/app/trust/address", title: "Address", text: "Who an address is and what it moved" },
       { href: "/app/trust/replay", title: "Failed sell", text: "What stopped a transaction, to the line" },
       ...(HELD.fair ? [] : [{ href: "/app/trust/fair", title: "Fair launch", text: "What a launch shows its buyers" }]),
       { href: "/app/trust/api", title: "API", text: "The same checks as a GET request" },
@@ -52,9 +51,9 @@ const GROUPS: Group[] = [
     items: [
       { href: "/app/stocks/market", title: "Stock market", text: "Map, breadth, venues and pools" },
       { href: "/app/stocks/reserves", title: "Issuer reserves", text: "What backs the stock tokens, by the filing" },
-      { href: "/app/stocks/baskets", title: "Baskets", text: "Several stock tokens in one swap" },
+      { href: "/app/stocks/baskets", title: "Baskets", text: "Ready baskets of stocks, bought in one go" },
       { href: "/app/stocks/loan", title: "Loan calculator", text: "What a loan against a stock token can take" },
-      { href: "/app/stocks/desk", title: "Stock tokens", text: "Issuer code or a lookalike", tag: "soon" },
+      { href: "/app/stocks/desk", title: "Stock tokens", text: "Issuer code or a lookalike" },
     ],
   },
   {
@@ -96,6 +95,8 @@ const GROUPS: Group[] = [
       { href: "/app/agents/strategies", title: "Mandate builder", text: "Draft rules and see the worst day" },
       { href: "/app/agents/guard", title: "Guard", text: "Rules every agent trade must pass" },
       { href: "/app/agents/break", title: "Break it", text: "Attack a real mandate on live pools" },
+      { href: "/app/agents/console", title: "Console", text: "Every decision and budget of a mandate" },
+      { href: "/app/agents/agent-run", title: "Agent Run", text: "An AI agent trades your plan on paper" },
       { href: "/app/agents/versus", title: "Versus", text: "Two agents on one market" },
       { href: "/app/agents/limits", title: "Limits", text: "What an agent can and can't change" },
       { href: "/app/agents/log", title: "Decision log", text: "What the contract decided, block by block" },
@@ -121,6 +122,7 @@ const GROUPS: Group[] = [
     label: "Wallet",
     match: ["/app/wallet"],
     items: [
+      { href: "/app/wallet/feed", title: "My feed", text: "Everything that happens to what you hold" },
       { href: "/app/wallet/approvals", title: "Approvals", text: "Who can move your tokens" },
       ...(HELD.xray ? [] : [{ href: "/app/wallet/xray", title: "X-ray", text: "What selling it all really pays" }]),
       ...(HELD.preview ? [] : [{ href: "/app/wallet/preview", title: "Before you sign", text: "What a transaction would move" }]),

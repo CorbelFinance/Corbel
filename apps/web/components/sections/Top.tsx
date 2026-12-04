@@ -52,7 +52,7 @@ export function Hero() {
             <AskBar />
           </div>
           <div className="hero-after pointer-events-auto mt-10 flex flex-wrap justify-center gap-3">
-            <Button href={HERO.primary.href} className="!bg-[#42ee8f] !text-[#0b0b0b] hover:!bg-text">{HERO.primary.label}</Button>
+            <Button href={HERO.primary.href} className="bg-[#42ee8f] text-[#0b0b0b]">{HERO.primary.label}</Button>
             <Button href={HERO.secondary.href} variant="ghost">
               {HERO.secondary.label}
             </Button>

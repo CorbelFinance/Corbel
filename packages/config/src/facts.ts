@@ -44,7 +44,13 @@ export const FACTS = {
   serialTake: u("Taken by one series of 53 launches", "~$18.4M"),
   stockTokenCount: u("Stock tokens on chain", "190+"),
   weekendPremiumExample: u("Largest weekend premium seen (HIMS vs NYSE close)", "+112%"),
-  morphoLltv: u("Morpho LLTV, stock tokens vs USDG", "62.5%"),
+  stockLoanLltv: {
+    label: "Liquidation LTV, stock tokens vs USDG",
+    value: "38.5% to 86%, set per market",
+    source: "Morpho market parameters on Robinhood Chain: every market that lends USDG against a stock token, read on chain. The Loan tab shows each market's own limit live.",
+    asOf: "2026-12-02",
+    status: "verified",
+  },
   usdgShare: u("USDG share of chain stablecoins", "~65%"),
   uniswapShare: u("Uniswap share of DEX volume", "77–86%"),
   // the issuer's own quarterly filing: what backs the public stock tokens

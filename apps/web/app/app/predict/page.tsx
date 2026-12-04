@@ -1,3 +1,4 @@
+import { PageHead } from "@/components/v2/PageHead";
 import { PredictLive } from "@/components/app/PredictLive";
 import { PredictPositions } from "@/components/app/PredictPositions";
 import { PredictRounds } from "@/components/app/PredictRounds";
@@ -10,15 +11,8 @@ export const metadata = { title: "Predict · soon", description: "Markets the ch
 
 export default function PredictPage() {
   return (
-    <section aria-labelledby="tab-title" className="mt-9">
-      <p className="font-medium text-[12px] uppercase tracking-[0.12em] text-leaf">[007] Predict</p>
-      <h1 id="tab-title" className="mt-3 flex items-center gap-3 font-display text-4xl tracking-tight sm:text-5xl">
-        Predict
-        <span className="rounded-full border border-line px-3 py-1 font-mono text-[12px] tracking-normal text-muted">soon</span>
-      </h1>
-      <p className="mt-4 max-w-2xl text-base leading-relaxed text-muted">
-        Markets the chain settles, with nobody voting: whether a pool keeps its liquidity, and short up or down rounds on a price. Not open yet. Below is a preview with the live price; nothing here takes a stake.
-      </p>
+    <section aria-label="Predict">
+      <PageHead path="/app/predict" title="Predict" line="Markets the chain settles, with nobody voting: whether a pool keeps its liquidity, and short up or down rounds on a price. Not open yet; below is a preview with the live price, nothing here takes a stake." status="soon" />
       {process.env.PREDICT_OPEN === "1" && (
         <div className="mt-10 space-y-6">
           <PredictTestDesk />

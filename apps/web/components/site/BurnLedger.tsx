@@ -13,16 +13,21 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cx } from "@corbel/ui";
 import { CountUp } from "../app/Bay";
 
-type Row = { at: number; by: "contract" | "team"; eth: number | null; coins: number; tx: string; record: string | null };
+type By = "contract" | "team" | "x402";
+type Row = { at: number; by: By; eth: number | null; coins: number; tx: string; record: string | null };
 type B = { block: string; supply: number; destroyed: number; contract: { address: string; burns: number; eth: number; coins: number; ends: number; shareBps: number }; rows: Row[]; stale?: boolean; error?: string };
 type Period = "all" | "today" | "yesterday" | "week" | "day";
-type Source = "all" | "contract" | "team";
+type Source = "all" | By;
 
 const START = 1e9; // the fixed supply at mint
 const SCAN = "https://robinhoodchain.blockscout.com";
 const DAY = 86_400_000;
 const GREEN = "#6fe7a8";
 const ORANGE = "#ff9a5c";
+const VIOLET = "#9b86e4";
+const COLOR: Record<By, string> = { contract: GREEN, team: ORANGE, x402: VIOLET };
+const LABEL: Record<By, string> = { contract: "Fee Burn", team: "Team wallet", x402: "x402 revenue" };
+const TEXT: Record<By, string> = { contract: "text-leaf", team: "text-[#ffb27a]", x402: "text-[#c3b5f2]" };
 const n0 = (v: number) => Math.round(v).toLocaleString("en-US");
 
 /** The viewer's zone as "CET · UTC+1", or "UTC". */
@@ -32,7 +37,8 @@ function zoneLabel(utc: boolean): string {
   const off = -new Date().getTimezoneOffset();
   const h = Math.floor(Math.abs(off) / 60), m = Math.abs(off) % 60;
   const utcOff = off === 0 ? "UTC" : `UTC${off > 0 ? "+" : "-"}${h}${m ? `:${String(m).padStart(2, "0")}` : ""}`;
-  return name && !/^GMT[+-]/.test(name) ? `${name} · ${utcOff}` : utcOff;
+  // a viewer in UTC got "UTC · UTC": the zone name is shown only when it adds something
+  return name && name !== utcOff && name !== "UTC" && !/^GMT[+-]?/.test(name) ? `${name} · ${utcOff}` : utcOff;
 }
 /** Midnight of the day containing `t`, in the chosen zone. */
 function dayStart(t: number, utc: boolean): number {
@@ -100,15 +106,15 @@ function BurnChart({ rows, utc, reduced, from, to }: { rows: Row[]; utc: boolean
         {pts.length > 0 && <path d={`${d} V ${y(0)} H ${x(from)} Z`} fill="url(#burn-fill)" />}
         <path ref={path} d={d} fill="none" stroke={GREEN} strokeWidth="2" strokeLinejoin="round" />
         {pts.map((p, i) => (
-          <g key={p.r.tx + p.r.by} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} tabIndex={0} aria-label={`${fmtTime(p.r.at, utc)}, ${p.r.by === "contract" ? "Fee Burn" : "team wallet"}, ${n0(p.r.coins)} burned`}>
+          <g key={p.r.tx + p.r.by} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} tabIndex={0} aria-label={`${fmtTime(p.r.at, utc)}, ${LABEL[p.r.by]}, ${n0(p.r.coins)} burned`}>
             <circle cx={x(p.r.at)} cy={y(p.sum)} r="14" fill="transparent" />
-            <circle cx={x(p.r.at)} cy={y(p.sum)} r={hover === i ? 7 : 5} fill={p.r.by === "contract" ? GREEN : ORANGE} stroke="#07080b" strokeWidth="2" className={reduced ? "" : "burn-dot"} style={{ animationDelay: `${0.6 + i * 0.06}s` }} />
+            <circle cx={x(p.r.at)} cy={y(p.sum)} r={hover === i ? 7 : 5} fill={COLOR[p.r.by]} stroke="#07080b" strokeWidth="2" className={reduced ? "" : "burn-dot"} style={{ animationDelay: `${0.6 + i * 0.06}s` }} />
           </g>
         ))}
       </svg>
       {h && (
         <div className="pointer-events-none absolute top-2 rounded-xl border border-[#2a2a2a] bg-[#0b0b0b]/95 px-3 py-2 font-mono text-[12px] shadow-lg" style={{ left: `min(calc(${(x(h.r.at) / W) * 100}% + 8px), calc(100% - 15rem))` }}>
-          <p className={h.r.by === "contract" ? "text-leaf" : "text-[#ff9a5c]"}>{h.r.by === "contract" ? "Fee Burn contract" : "Team wallet"}</p>
+          <p className={TEXT[h.r.by]}>{h.r.by === "contract" ? "Fee Burn contract" : LABEL[h.r.by]}</p>
           <p className="text-text">{`${n0(h.r.coins)} $CORBEL${h.r.eth !== null ? ` · ${h.r.eth.toFixed(6)} ETH` : ""}`}</p>
           <p className="text-muted">{fmtTime(h.r.at, utc)}</p>
           <p className="text-muted">{`Total by then: ${n0(h.sum)}`}</p>
@@ -170,7 +176,9 @@ export function BurnLedger() {
 
   const cells: [string, number | null, string, string][] = [
     ["Destroyed so far", b ? b.destroyed : null, b ? `${((b.destroyed / START) * 100).toFixed(3)}% of the billion` : "Reading the token", ORANGE],
-    ["Total supply now", b ? b.supply : null, `Started at ${n0(START)}`, "#e8ece9"],
+    // the team burns to the dead address, which the token still counts in totalSupply: the raw supply hid 11.9M burned
+    // coins and did not add up with "destroyed" (2026-11-30). The card shows what is left outside the dead address.
+    ["In circulation now", b ? START - b.destroyed : null, b ? `Of ${n0(START)}. Contract supply ${n0(b.supply)}: ${n0(b.destroyed - (START - b.supply))} more sit at the dead address` : `Started at ${n0(START)}`, "#e8ece9"],
     ["Burned by Fee Burn", b ? b.contract.coins : null, b ? `${b.contract.burns} burns · ${b.contract.eth.toFixed(4)} ETH of fees` : "Reading the contract", GREEN],
     ["Burned by the team wallet", b ? team : null, "Bought on the market, on top", ORANGE],
   ];
@@ -208,7 +216,7 @@ export function BurnLedger() {
             </button>
           </span>
           <span className="mx-1 hidden h-5 w-px bg-[#2a2a2a] sm:block" />
-          {([["all", "Both"], ["contract", "Fee Burn"], ["team", "Team wallet"]] as const).map(([id, label]) => (
+          {([["all", "All"], ["contract", "Fee Burn"], ["team", "Team wallet"], ...((b?.rows ?? []).some((r) => r.by === "x402") ? ([["x402", "x402 revenue"]] as const) : [])] as const).map(([id, label]) => (
             <button key={id} type="button" onClick={() => setSource(id)} aria-pressed={source === id} className={chip(source === id)}>
               {label}
             </button>
@@ -223,64 +231,231 @@ export function BurnLedger() {
           <dl className="grid grid-cols-3 gap-3 border-t border-[#1d1d1d] p-4 lg:grid-cols-1 lg:border-l lg:border-t-0">
             <div>
               <dt className="font-mono text-[11px] uppercase tracking-[0.1em] text-muted">Burns</dt>
-              <dd className="font-mono text-2xl text-text">{sums.n}</dd>
+              <dd className="font-mono text-2xl text-text">{b ? sums.n : "…"}</dd>
             </div>
             <div>
               <dt className="font-mono text-[11px] uppercase tracking-[0.1em] text-muted">$CORBEL burned</dt>
-              <dd className="font-mono text-2xl text-text">{n0(sums.coins)}</dd>
+              <dd className="font-mono text-2xl text-text">{b ? n0(sums.coins) : "…"}</dd>
             </div>
             <div>
               <dt className="font-mono text-[11px] uppercase tracking-[0.1em] text-muted">ETH spent</dt>
-              <dd className="font-mono text-2xl text-text">{sums.eth.toFixed(4)}</dd>
+              <dd className="font-mono text-2xl text-text">{b ? sums.eth.toFixed(4) : "…"}</dd>
             </div>
             <p className="col-span-3 flex items-center gap-2 font-mono text-[11px] text-muted lg:col-span-1">
               <span className="burn-live inline-block h-1.5 w-1.5 rounded-full bg-leaf" />
-              {b ? `Block ${Number(b.block).toLocaleString("en-US")}` : "Reading the chain"}
+              {b ? `Block ${Number(b.block).toLocaleString("en-US")}` : err ? "The chain is slow, trying again" : "Reading the chain"}
             </p>
           </dl>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left">
-            <thead>
-              <tr className="font-mono text-[12px] uppercase tracking-[0.08em] text-muted">
-                <th className="px-5 py-3 font-medium">{`When · ${zone || "…"}`}</th>
-                <th className="px-5 py-3 font-medium">By</th>
-                <th className="px-5 py-3 font-medium">ETH spent</th>
-                <th className="px-5 py-3 font-medium">$CORBEL burned</th>
-                <th className="px-5 py-3 text-right font-medium">Transaction</th>
-              </tr>
-            </thead>
-            <tbody key={`${period}-${day}-${source}`}>
-              {rows.map((r, i) => (
-                <tr key={r.tx + r.by} className="burn-row border-t border-[#1a1a1a] transition-colors hover:bg-[#111]" style={{ animationDelay: `${Math.min(i, 12) * 0.04}s` }}>
-                  <td className="px-5 py-3 font-mono text-[13px] text-muted">{fmtTime(r.at, utc)}</td>
-                  <td className="px-5 py-3 text-[14px]">
-                    <span className="inline-flex items-center gap-2">
-                      <span className="h-2 w-2 rounded-full" style={{ background: r.by === "contract" ? GREEN : ORANGE }} />
-                      <span className={r.by === "contract" ? "text-leaf" : "text-[#ffb27a]"}>{r.by === "contract" ? "Fee Burn contract" : "Team wallet"}</span>
-                    </span>
-                  </td>
-                  <td className="px-5 py-3 font-mono text-[13px] text-text">{r.eth === null ? "bought on the market" : r.eth.toFixed(6)}</td>
-                  <td className="px-5 py-3 font-mono text-[14px] tabular-nums text-text">{n0(r.coins)}</td>
-                  <td className="px-5 py-3 text-right">
-                    <a href={`${SCAN}/tx/${r.tx}`} target="_blank" rel="noreferrer" className="font-mono text-[13px] text-leaf underline-offset-4 hover:underline">
-                      {`${r.tx.slice(0, 10)}…`}
-                    </a>
-                  </td>
-                </tr>
-              ))}
-              {b && rows.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="px-5 py-10 text-center text-[14px] text-muted">
-                    No burns in this period.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        {/* one line per day (2026-12-02: a table of every hourly burn filled the whole page); a day opens to its burns */}
+        <BurnList rows={rows} utc={utc} zone={zone} single={period === "today" || period === "yesterday" || period === "day"} loaded={!!b} contract={b?.contract.address ?? null} />
       </section>
     </>
+  );
+}
+
+type Day = { start: number; rows: Row[]; coins: number; contract: number; team: number; x402: number; eth: number };
+
+/** Burns grouped by day, newest first: count, $CORBEL by source as one bar, ETH, and the day's burns on demand. */
+function BurnDays({ rows, utc, zone, single, loaded }: { rows: Row[]; utc: boolean; zone: string; single: boolean; loaded: boolean }) {
+  const days = useMemo(() => {
+    const m = new Map<number, Day>();
+    for (const r of rows) {
+      const k = dayStart(r.at, utc);
+      const d = m.get(k) ?? { start: k, rows: [], coins: 0, contract: 0, team: 0, x402: 0, eth: 0 };
+      d.rows.push(r);
+      d.coins += r.coins;
+      d[r.by] += r.coins;
+      d.eth += r.eth ?? 0;
+      m.set(k, d);
+    }
+    return [...m.values()].sort((x, y) => y.start - x.start);
+  }, [rows, utc]);
+  const max = Math.max(1, ...days.map((d) => d.coins));
+  const [open, setOpen] = useState<number | null>(null);
+  const [all, setAll] = useState(false);
+  if (loaded && rows.length === 0) return <p className="px-5 py-10 text-center text-[14px] text-muted">No burns in this period.</p>;
+  if (single) return <BurnRows rows={rows} utc={utc} zone={zone} />;
+  const shown = all ? days : days.slice(0, 7);
+  return (
+    <div>
+      <div className="grid grid-cols-[minmax(0,7.5rem)_3.5rem_minmax(0,1fr)_6.5rem] gap-3 px-5 py-3 font-mono text-[11.5px] uppercase tracking-[0.08em] text-muted sm:grid-cols-[9rem_4rem_minmax(0,1fr)_8rem_6rem]">
+        <span>Day</span>
+        <span className="text-right">Burns</span>
+        <span>$CORBEL burned</span>
+        <span className="text-right">Total</span>
+        <span className="hidden text-right sm:block">ETH</span>
+      </div>
+      <ul className="divide-y divide-[#1a1a1a] border-t border-[#1a1a1a]">
+        {shown.map((d) => {
+          const on = open === d.start;
+          return (
+            <li key={d.start}>
+              <button
+                type="button"
+                onClick={() => setOpen(on ? null : d.start)}
+                aria-expanded={on}
+                className={cx("grid w-full grid-cols-[minmax(0,7.5rem)_3.5rem_minmax(0,1fr)_6.5rem] items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-[#111] sm:grid-cols-[9rem_4rem_minmax(0,1fr)_8rem_6rem]", on && "bg-[#0f1411]")}
+              >
+                <span className="flex items-center gap-2 text-[13.5px] text-text">
+                  <span className={cx("font-mono text-[11px] text-muted transition-transform", on && "rotate-90")}>{"\u203a"}</span>
+                  {fmtDay(d.start, utc)}
+                </span>
+                <span className="text-right font-mono text-[13px] text-muted">{d.rows.length}</span>
+                <span className="flex h-2.5 overflow-hidden rounded-full bg-[#171717]" title={`Fee Burn ${n0(d.contract)} · team ${n0(d.team)}${d.x402 ? ` · x402 ${n0(d.x402)}` : ""}`}>
+                  <span style={{ width: `${(d.contract / max) * 100}%`, background: GREEN }} />
+                  <span style={{ width: `${(d.team / max) * 100}%`, background: ORANGE }} />
+                  <span style={{ width: `${(d.x402 / max) * 100}%`, background: VIOLET }} />
+                </span>
+                <span className="text-right font-mono text-[13.5px] tabular-nums text-text">{n0(d.coins)}</span>
+                <span className="hidden text-right font-mono text-[12.5px] text-muted sm:block">{d.eth.toFixed(4)}</span>
+              </button>
+              {on && (
+                <div className="border-t border-[#1a1a1a] bg-[#0a0d0b]">
+                  <BurnRows rows={d.rows} utc={utc} zone={zone} />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {days.length > 7 && (
+        <button type="button" onClick={() => setAll((x) => !x)} className="w-full border-t border-[#1a1a1a] px-5 py-3 text-center font-mono text-[12px] uppercase tracking-[0.08em] text-muted hover:text-text">
+          {all ? "Show the last 7 days" : `Show all ${days.length} days`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The burns themselves, in a box that scrolls instead of growing the page. */
+function BurnRows({ rows, utc, zone, withDay }: { rows: Row[]; utc: boolean; zone: string; withDay?: boolean }) {
+  return (
+    <div className={cx("overflow-x-auto", !withDay && "max-h-[26rem] overflow-y-auto")}>
+      <table className="w-full min-w-[560px] text-left">
+        <thead className="sticky top-0 bg-[#0b0b0b]">
+          <tr className="font-mono text-[11.5px] uppercase tracking-[0.08em] text-muted">
+            <th className="px-5 py-2.5 font-medium">{`When · ${zone || "…"}`}</th>
+            <th className="px-5 py-2.5 font-medium">By</th>
+            <th className="px-5 py-2.5 font-medium">ETH spent</th>
+            <th className="px-5 py-2.5 font-medium">$CORBEL</th>
+            <th className="px-5 py-2.5 text-right font-medium">Transaction</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.tx + r.by} className="border-t border-[#1a1a1a] hover:bg-[#111]">
+              <td className="whitespace-nowrap px-5 py-2 font-mono text-[12.5px] text-muted">{withDay ? fmtTime(r.at, utc) : fmtTime(r.at, utc).slice(11)}</td>
+              <td className="px-5 py-2 text-[13px]">
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full" style={{ background: COLOR[r.by] }} />
+                  <span className={TEXT[r.by]}>{LABEL[r.by]}</span>
+                </span>
+              </td>
+              <td className="px-5 py-2 font-mono text-[12.5px] text-text">{r.eth === null ? "bought on the market" : r.eth.toFixed(6)}</td>
+              <td className="px-5 py-2 font-mono text-[13px] tabular-nums text-text">{n0(r.coins)}</td>
+              <td className="px-5 py-2 text-right">
+                <a href={`${SCAN}/tx/${r.tx}`} target="_blank" rel="noreferrer" className="font-mono text-[12.5px] text-leaf underline-offset-4 hover:underline">
+                  {`${r.tx.slice(0, 10)}…`}
+                </a>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The period's burns: grouped by day, or every burn on pages of 25 with search, sort and a CSV of all of them. */
+function BurnList({ rows, utc, zone, single, loaded, contract }: { rows: Row[]; utc: boolean; zone: string; single: boolean; loaded: boolean; contract: string | null }) {
+  const [view, setView] = useState<"days" | "all">("days");
+  const tab = (on: boolean) => cx("rounded-full border px-3 py-1.5 font-mono text-[12px] uppercase tracking-[0.08em]", on ? "border-leaf bg-leaf/10 text-text" : "border-[#2a2a2a] text-muted hover:text-text");
+  const csv = () => {
+    const head = "time_utc,by,eth_spent,corbel_burned,transaction";
+    const lines = [...rows].sort((a, b) => a.at - b.at).map((r) => [new Date(r.at).toISOString(), r.by === "contract" ? "Fee Burn contract" : LABEL[r.by], r.eth === null ? "" : r.eth.toFixed(8), Math.round(r.coins), r.tx].join(","));
+    const url = URL.createObjectURL(new Blob([[head, ...lines].join("\n")], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "corbel-burns.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#1d1d1d] px-4 py-3 sm:px-5">
+        {!single && (
+          <>
+            <button type="button" aria-pressed={view === "days"} onClick={() => setView("days")} className={tab(view === "days")}>
+              By day
+            </button>
+            <button type="button" aria-pressed={view === "all"} onClick={() => setView("all")} className={tab(view === "all")}>
+              {`Every burn · ${rows.length}`}
+            </button>
+          </>
+        )}
+        <span className="ml-auto flex flex-wrap items-center gap-3 font-mono text-[12px] text-muted">
+          {contract && (
+            <a href={`${SCAN}/address/${contract}?tab=txs`} target="_blank" rel="noreferrer" className="hover:text-leaf">
+              Contract on the explorer ↗
+            </a>
+          )}
+          <button type="button" onClick={csv} disabled={!rows.length} className="rounded-full border border-[#2a2a2a] px-3 py-1.5 uppercase tracking-[0.08em] hover:text-text disabled:opacity-40">
+            Download CSV
+          </button>
+        </span>
+      </div>
+      {single || view === "all" ? <BurnPages rows={rows} utc={utc} zone={zone} loaded={loaded} /> : <BurnDays rows={rows} utc={utc} zone={zone} single={false} loaded={loaded} />}
+    </div>
+  );
+}
+
+const PAGE = 25;
+/** Every burn, 25 to a page: newest or biggest first, and a search by transaction hash or date. */
+function BurnPages({ rows, utc, zone, loaded }: { rows: Row[]; utc: boolean; zone: string; loaded: boolean }) {
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<"new" | "big">("new");
+  const [page, setPage] = useState(0);
+  const list = useMemo(() => {
+    const k = q.trim().toLowerCase();
+    const hit = k ? rows.filter((r) => r.tx.toLowerCase().includes(k) || fmtTime(r.at, utc).includes(k)) : rows;
+    return [...hit].sort((a, b) => (sort === "big" ? b.coins - a.coins : b.at - a.at));
+  }, [rows, q, sort, utc]);
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const p = Math.min(page, pages - 1);
+  const slice = list.slice(p * PAGE, p * PAGE + PAGE);
+  const btn = "rounded-full border border-[#2a2a2a] px-3 py-1.5 font-mono text-[12px] text-muted hover:text-text disabled:opacity-40";
+  if (loaded && rows.length === 0) return <p className="px-5 py-10 text-center text-[14px] text-muted">No burns in this period.</p>;
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3 sm:px-5">
+        <input
+          value={q}
+          onChange={(e) => (setQ(e.target.value), setPage(0))}
+          placeholder="Search a transaction or a date (2026-11-30)"
+          aria-label="Search burns"
+          className="h-9 min-w-0 flex-1 rounded-lg border border-[#2a2a2a] bg-[#111] px-3 font-mono text-[12.5px] text-text outline-none placeholder:text-[#666] focus:border-leaf/60 sm:max-w-sm"
+        />
+        {(["new", "big"] as const).map((k) => (
+          <button key={k} type="button" aria-pressed={sort === k} onClick={() => (setSort(k), setPage(0))} className={cx(btn, sort === k && "border-leaf text-text")}>
+            {k === "new" ? "Newest" : "Biggest"}
+          </button>
+        ))}
+      </div>
+      <BurnRows rows={slice} utc={utc} zone={zone} withDay />
+      <div className="flex items-center justify-between gap-3 border-t border-[#1a1a1a] px-4 py-3 font-mono text-[12px] text-muted sm:px-5">
+        <span>{list.length ? `${p * PAGE + 1}–${Math.min(list.length, p * PAGE + PAGE)} of ${list.length}` : "Nothing matches"}</span>
+        <span className="flex items-center gap-2">
+          <button type="button" className={btn} disabled={p === 0} onClick={() => setPage(p - 1)}>
+            ← Newer
+          </button>
+          <span>{`${p + 1} / ${pages}`}</span>
+          <button type="button" className={btn} disabled={p >= pages - 1} onClick={() => setPage(p + 1)}>
+            Older →
+          </button>
+        </span>
+      </div>
+    </div>
   );
 }

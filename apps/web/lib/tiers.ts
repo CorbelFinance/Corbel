@@ -6,16 +6,43 @@
  */
 import { AI_ACCESS, TOKEN, aiTier, type AiTier, hasFull } from "@corbel/config";
 import { sybilDb } from "./sybil";
+import { store } from "./store";
 
 const list = (v: string | undefined) => new Set((v ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
 const FULL = AI_ACCESS.tiers.find((t) => t.id === "full")!;
 const LOCKER = TOKEN.locker.toLowerCase();
 
-export function tierOf(address: string | null | undefined): AiTier | null {
+/** The tier a wallet holds by its coins (or a hand-kept list), without any prize. Prizes are judged by this one. */
+export function baseTier(address: string | null | undefined): AiTier | null {
   if (!address) return null;
   const a = address.toLowerCase();
   if (list(process.env.ADMIN_WALLETS).has(a) || list(process.env.TOP_WALLETS).has(a)) return FULL;
   return process.env.CORBEL_TOKEN ? aiTier(heldCoins(a) + lockedCoins(a)) : null;
+}
+
+/** The tier a wallet has now: its own, or a higher one won as a prize (paper league) while that lasts. */
+export function tierOf(address: string | null | undefined): AiTier | null {
+  const base = baseTier(address);
+  const boost = address ? boostOf(address) : null;
+  return boost && (!base || boost.minCoins > base.minCoins) ? boost : base;
+}
+
+// ---------------------------------------------------------------- prize tiers (paper league)
+const boostDb = () => store("leagueboost", "CREATE TABLE IF NOT EXISTS boosts (wallet TEXT NOT NULL, why TEXT NOT NULL, tier TEXT NOT NULL, until INTEGER NOT NULL, PRIMARY KEY (wallet, why));");
+
+/** The highest prize tier this wallet holds right now, or null. */
+export function boostOf(address: string): AiTier | null {
+  const rows = (boostDb()?.prepare("SELECT tier FROM boosts WHERE wallet = ? AND until > ?").all(address.toLowerCase(), Date.now()) ?? []) as { tier: string }[];
+  return rows
+    .map((r) => AI_ACCESS.tiers.find((t) => t.id === r.tier) ?? null)
+    .filter((t): t is AiTier => !!t)
+    .sort((x, y) => y.minCoins - x.minCoins)[0] ?? null;
+}
+
+/** Gives a wallet a tier's limits for `days` days. One grant per reason, so a prize is never given twice. */
+export function grantBoost(wallet: string, tier: AiTier["id"], days: number, why: string): boolean {
+  const r = boostDb()?.prepare("INSERT OR IGNORE INTO boosts (wallet, why, tier, until) VALUES (?, ?, ?, ?)").run(wallet.toLowerCase(), why, tier, Date.now() + days * 86_400_000);
+  return !!r && Number(r.changes) > 0;
 }
 
 /**
@@ -58,5 +85,5 @@ export function lockedCoins(address: string): number {
 
 export const isTop = (address: string | null | undefined) => hasFull(tierOf(address));
 
-/** Admin wallets test models for the owner: no per-wallet counts or credit cap (the site's daily budget still holds). */
+/** Admin wallets test models for the team: no per-wallet counts or credit cap (the site's daily budget still holds). */
 export const isAdmin = (address: string | null | undefined) => !!address && list(process.env.ADMIN_WALLETS).has(address.toLowerCase());

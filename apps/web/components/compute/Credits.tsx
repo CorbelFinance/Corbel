@@ -48,7 +48,7 @@ export function Credits() {
             {[
               ["Top up", "Send USDG on Robinhood Chain from your own wallet. It lands within a minute."],
               ["Spend", "API calls to the models and GPU minutes take their listed price."],
-              ["Bonus", `Holders get more on every top-up: ${AI_ACCESS.tiers[0]!.name} +${Math.round(AI_ACCESS.tiers[0]!.topUpBonus * 100)}% up to ${AI_ACCESS.tiers.at(-1)!.name} +${Math.round(AI_ACCESS.tiers.at(-1)!.topUpBonus * 100)}%.`],
+              ["Holders", `Holders pay a smaller markup: ${AI_ACCESS.tiers[0]!.name} +${Math.round(AI_ACCESS.tiers[0]!.markup * 100)}% down to ${AI_ACCESS.tiers.at(-1)!.name} +${Math.round(AI_ACCESS.tiers.at(-1)!.markup * 100)}% over list price.`],
               ["Keep", "Credits are spent only. They are never paid back out."],
             ].map(([k, v], i) => (
               <div key={k} className="tile-in rounded-2xl border border-[#3a2418] bg-[#140d0a]/90 p-4" style={{ animationDelay: `${i * 0.06}s` }}>

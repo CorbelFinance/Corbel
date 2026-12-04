@@ -5,6 +5,7 @@
  * Delivered to the holder's linked Telegram chat when the bot is on, and always kept for the account page.
  */
 import { recentPools } from "@corbel/indexer";
+import { runsJobs } from "@/lib/role";
 import { launchpadName, launchpadOf } from "@corbel/config";
 import { store } from "./store";
 import { tierOf } from "./tiers";
@@ -97,6 +98,7 @@ const G = globalThis as unknown as { __corbelRadarAlerts?: { timer: ReturnType<t
 const st = (G.__corbelRadarAlerts ??= { timer: null, lastDigest: 0, busy: false });
 
 export function startRadarAlerts() {
+  if (!runsJobs()) return; // a web process leaves this to the worker (lib/role)
   if (st.timer) return;
   st.timer = setInterval(async () => {
     if (st.busy) return;

@@ -29,20 +29,31 @@ const MOVES = [
 ] as const;
 const SIZES = [1_000, 5_000, 10_000, 25_000, 50_000, 100_000];
 const col = (c: number | null) => {
-  if (c === null) return "#7d8a83";
+  if (c === null) return "#6b737d";
   const t = Math.min(1, Math.abs(c) / 5);
-  return c >= 0 ? `color-mix(in srgb, #6fe7a8 ${40 + t * 60}%, #7d8a83)` : `color-mix(in srgb, #ff5a72 ${40 + t * 60}%, #7d8a83)`;
+  return c >= 0 ? `color-mix(in srgb, #6fe7a8 ${40 + t * 60}%, #6b737d)` : `color-mix(in srgb, #ff4560 ${40 + t * 60}%, #6b737d)`;
 };
 /**
  * How much above the current price a buy of `x` dollars fills on average, in a constant-product pool holding `liq`
  * dollars in total (half each side): out = Ry·x / (Rx + x), so the average price is spot × (1 + x / Rx).
  */
 const impact = (x: number, liq: number) => (liq > 0 ? x / (liq / 2) : 1);
+/** Rankings leave out pools too small to mean anything: a $22 pool that traded $273 is noise, not a hot book. */
+const MIN_LIQ = 5_000, MIN_VOL = 1_000;
+const ranked = (s: S) => s.liquidity >= MIN_LIQ && s.volume >= MIN_VOL;
 
 function Scatter({ stocks, grown, onHover, move }: { stocks: S[]; grown: boolean; onHover: (e: React.MouseEvent, s: S) => void; move: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(900);
   const [hov, setHov] = useState<S | null>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && (setSeen(true), io.disconnect()), { threshold: 0.3 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   // the width is read in the observer's callback, after layout
   useEffect(() => {
     const el = box.current;
@@ -51,27 +62,28 @@ function Scatter({ stocks, grown, onHover, move }: { stocks: S[]; grown: boolean
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const H = 440, L = 84, B = 34, T = 14, R = 16;
+  const H = 540, L = 74, B = 36, T = 16, R = 150;
   const g = useMemo(() => {
     const lx = stocks.map((s) => Math.log10(s.liquidity)), ly = stocks.map((s) => Math.log10(s.volume));
     const x0 = Math.floor(Math.min(...lx)), x1 = Math.ceil(Math.max(...lx)), y0 = Math.floor(Math.min(...ly)), y1 = Math.ceil(Math.max(...ly));
     const X = (v: number) => L + ((Math.log10(v) - x0) / Math.max(1, x1 - x0)) * (w - L - R);
     const Y = (v: number) => T + (1 - (Math.log10(v) - y0) / Math.max(1, y1 - y0)) * (H - T - B);
-    const tmax = Math.max(1, ...stocks.map((s) => s.trades));
-    const rad = (s: S) => 3.5 + 9 * Math.sqrt(s.trades / tmax);
-    // labels for the busiest tokens, each tried right, left, above, below of its dot, skipped when nothing fits
+    // the outliers (books thinnest for their trade) and the busiest names wear their logo; the rest are dots
+    const hot = [...stocks].filter(ranked).sort((a, b) => b.volume / b.liquidity - a.volume / a.liquidity).slice(0, 6);
+    const busy = [...stocks].sort((a, b) => b.volume - a.volume).slice(0, 16);
+    const marked = new Set([...hot, ...busy].map((s) => s.token));
+    const vmax = Math.max(1, ...stocks.map((s) => s.volume));
+    const rad = (s: S) => (marked.has(s.token) ? 9 + 12 * Math.sqrt(s.volume / vmax) : 2.5 + 3.5 * Math.sqrt(s.volume / vmax));
+    // labels: ticker and turnover, tried right, left, above, below of the mark, skipped when nothing fits
     const placed: { x: number; y: number; w: number; h: number }[] = stocks.map((s) => ({ x: X(s.liquidity) - rad(s), y: Y(s.volume) - rad(s), w: rad(s) * 2, h: rad(s) * 2 }));
-    const hit = (a: { x: number; y: number; w: number; h: number }) => a.x < L || a.x + a.w > w - 2 || a.y < 0 || a.y + a.h > H - B || placed.some((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h);
+    const hit = (a: { x: number; y: number; w: number; h: number }) => a.x < L || a.x + a.w > w - R + 120 || a.y < 0 || a.y + a.h > H - B || placed.some((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h);
     const labels: { s: S; x: number; y: number; anchor: "start" | "end" | "middle" }[] = [];
-    // the outliers first: the books thinnest for their trade (highest turnover), then the busiest names
-    const hot = [...stocks].filter((s) => s.volume > 1000 && s.liquidity > 0).sort((a, b) => b.volume / b.liquidity - a.volume / a.liquidity).slice(0, 6);
-    const order = [...hot, ...[...stocks].sort((a, b) => b.volume - a.volume).filter((s) => !hot.includes(s))].slice(0, 16);
-    for (const s of order) {
-      const cx = X(s.liquidity), cy = Y(s.volume), r = rad(s), lw = s.symbol.length * 7.4 + 4, lh = 13;
+    for (const s of [...hot, ...busy.filter((x) => !hot.includes(x))]) {
+      const cx = X(s.liquidity), cy = Y(s.volume), r = rad(s), lw = Math.max(s.symbol.length * 7.6, 34) + 6, lh = 26;
       const tries = [
-        { box: { x: cx + r + 4, y: cy - lh / 2, w: lw, h: lh }, x: cx + r + 6, y: cy + 4, anchor: "start" as const },
-        { box: { x: cx - r - 4 - lw, y: cy - lh / 2, w: lw, h: lh }, x: cx - r - 6, y: cy + 4, anchor: "end" as const },
-        { box: { x: cx - lw / 2, y: cy - r - 4 - lh, w: lw, h: lh }, x: cx, y: cy - r - 6, anchor: "middle" as const },
+        { box: { x: cx + r + 4, y: cy - lh / 2, w: lw, h: lh }, x: cx + r + 7, y: cy - 2, anchor: "start" as const },
+        { box: { x: cx - r - 4 - lw, y: cy - lh / 2, w: lw, h: lh }, x: cx - r - 7, y: cy - 2, anchor: "end" as const },
+        { box: { x: cx - lw / 2, y: cy - r - 4 - lh, w: lw, h: lh }, x: cx, y: cy - r - 18, anchor: "middle" as const },
         { box: { x: cx - lw / 2, y: cy + r + 4, w: lw, h: lh }, x: cx, y: cy + r + 15, anchor: "middle" as const },
       ];
       const ok = tries.find((t) => !hit(t.box));
@@ -85,26 +97,64 @@ function Scatter({ stocks, grown, onHover, move }: { stocks: S[]; grown: boolean
       const a = Math.max(x0, y0 - Math.log10(k)), b = Math.min(x1, y1 - Math.log10(k));
       return b > a ? { x1: X(10 ** a), y1: Y(k * 10 ** a), x2: X(10 ** b), y2: Y(k * 10 ** b) } : null;
     };
-    return { x0, x1, y0, y1, X, Y, rad, labels, hot: new Set(hot.map((s) => s.token)), hotList: hot, one: line(1), tenth: line(0.1) };
+    const count = (lo: number, hi: number) => stocks.filter((s) => s.volume / s.liquidity >= lo && s.volume / s.liquidity < hi).length;
+    return { x0, x1, y0, y1, X, Y, rad, labels, marked, hot: new Set(hot.map((s) => s.token)), one: line(1), tenth: line(0.1), zones: { hot: count(1, Infinity), active: count(0.1, 1), quiet: count(0, 0.1) } };
   }, [stocks, w]);
 
   const shown = (s: S) => move === "all" || (move === "up" ? (s.change ?? 0) > 0.05 : (s.change ?? 0) < -0.05);
+  const PR = w - R; // right edge of the plot
+  const on = grown && seen;
+  // the entrance sweeps left to right, like a scan: each mark appears where it lives, a little after the ones to its left
+  const delay = (x: number) => Math.round(250 + ((x - L) / Math.max(1, PR - L)) * 900);
+  const EASE = "cubic-bezier(.16,1,.3,1)";
+  // a band between two turnover lines, as a polygon clipped to the plot rectangle
+  const band = (kLo: number, kHi: number) => {
+    const pts: [number, number][] = [];
+    const N = 40;
+    for (let i = 0; i <= N; i++) {
+      const lx = g.x0 + ((g.x1 - g.x0) * i) / N;
+      pts.push([g.X(10 ** lx), Math.max(T, Math.min(H - B, g.Y(kHi * 10 ** lx)))]);
+    }
+    for (let i = N; i >= 0; i--) {
+      const lx = g.x0 + ((g.x1 - g.x0) * i) / N;
+      pts.push([g.X(10 ** lx), Math.max(T, Math.min(H - B, g.Y(kLo * 10 ** lx)))]);
+    }
+    return pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  };
+  const zoneY = (k: number) => Math.max(T + 14, Math.min(H - B - 8, g.Y(k * 10 ** g.x1)));
   return (
     <div ref={box} className="relative">
       <svg width={w} height={H} className="block" role="group" aria-label="Stock tokens by liquidity and 24h volume" onMouseLeave={() => setHov(null)}>
         <defs>
           <linearGradient id="to-hot" x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0" stopColor="#f2c46d" stopOpacity="0" />
-            <stop offset="1" stopColor="#f2c46d" stopOpacity="0.1" />
+            <stop offset="0" stopColor="#e3b341" stopOpacity="0.02" />
+            <stop offset="1" stopColor="#e3b341" stopOpacity="0.13" />
           </linearGradient>
+          <linearGradient id="to-act" x1="0" y1="1" x2="1" y2="0">
+            <stop offset="0" stopColor="#5cc8e0" stopOpacity="0.01" />
+            <stop offset="1" stopColor="#5cc8e0" stopOpacity="0.06" />
+          </linearGradient>
+          <clipPath id="to-plot">
+            <rect x={L} y={T} width={PR - L} height={H - T - B} rx={8} />
+          </clipPath>
+          <clipPath id="to-round">
+            <circle r={1} />
+          </clipPath>
         </defs>
-        {g.one && <path d={`M${g.one.x1},${g.one.y1} L${g.one.x2},${g.one.y2} L${g.one.x2},${T} L${g.one.x1 < L + 1 ? L : g.one.x1},${T} Z`} fill="url(#to-hot)" />}
+        {/* three zones by turnover, each named on the right with how many tokens sit in it */}
+        <g clipPath="url(#to-plot)">
+          <rect x={L} y={T} width={PR - L} height={H - T - B} fill="#090a0d" />
+          <g style={{ transform: on ? "scaleX(1)" : "scaleX(0)", transformOrigin: `${L}px 0`, transition: `transform 1.1s ${EASE}` }}>
+            <polygon points={band(1, 1e12)} fill="url(#to-hot)" />
+            <polygon points={band(0.1, 1)} fill="url(#to-act)" />
+          </g>
+        </g>
         {Array.from({ length: g.x1 - g.x0 + 1 }, (_, i) => {
           const x = g.X(10 ** (g.x0 + i));
           return (
             <g key={`x${i}`}>
-              <line x1={x} x2={x} y1={T} y2={H - B} stroke="#2a2416" strokeDasharray="2 4" />
-              <text x={x} y={H - B + 18} textAnchor="middle" className="fill-muted font-mono text-[12px]">
+              <line x1={x} x2={x} y1={T} y2={H - B} stroke="rgba(255,255,255,0.045)" />
+              <text x={x} y={H - B + 18} textAnchor="middle" className="fill-(--stx-dim) text-[11px]">
                 {usd(10 ** (g.x0 + i))}
               </text>
             </g>
@@ -114,78 +164,92 @@ function Scatter({ stocks, grown, onHover, move }: { stocks: S[]; grown: boolean
           const y = g.Y(10 ** (g.y0 + i));
           return (
             <g key={`y${i}`}>
-              <line x1={L} x2={w - R} y1={y} y2={y} stroke="#2a2416" strokeDasharray="2 4" />
-              <text x={L - 8} y={y + 4} textAnchor="end" className="fill-muted font-mono text-[12px]">
+              <line x1={L} x2={PR} y1={y} y2={y} stroke="rgba(255,255,255,0.045)" />
+              <text x={L - 10} y={y + 4} textAnchor="end" className="fill-(--stx-dim) text-[11px]">
                 {usd(10 ** (g.y0 + i))}
               </text>
             </g>
           );
         })}
-        {g.tenth && <line {...g.tenth} stroke="#7d8a83" strokeOpacity=".5" strokeDasharray="4 4" />}
-        {g.one && (
-          <>
-            <line {...g.one} stroke="#f2c46d" strokeOpacity="1" strokeWidth={1.6} strokeDasharray="6 4" />
-            <text x={g.one.x2 - 6} y={g.one.y2 + 16} textAnchor="end" className="fill-[#f2c46d] font-mono text-[12px]">
-              1× a day
+        {g.tenth && <line {...g.tenth} stroke="#5cc8e0" strokeOpacity=".35" strokeDasharray="3 5" style={{ opacity: on ? 1 : 0, transition: "opacity .8s .6s" }} />}
+        {g.one && <line {...g.one} stroke="#e3b341" strokeOpacity=".9" strokeWidth={1.4} strokeDasharray="6 5" style={{ opacity: on ? 1 : 0, transition: "opacity .8s .4s" }} />}
+        {/* zone names in the right margin, level with where each zone meets it */}
+        {(
+          [
+            ["Hot", "trades more than its pool a day", g.zones.hot, "#e3b341", Math.max(T + 18, zoneY(1) - 70)],
+            ["Active", "0.1× to 1× its pool a day", g.zones.active, "#5cc8e0", (zoneY(1) + zoneY(0.1)) / 2],
+            ["Quiet", "under 0.1× a day", g.zones.quiet, "#6b737d", Math.min(H - B - 26, zoneY(0.1) + 60)],
+          ] as const
+        ).map(([k, sub, n, c, y]) => (
+          <g key={k}>
+            <rect x={PR + 14} y={y - 15} width={3} height={36} rx={1.5} fill={c} />
+            <text x={PR + 24} y={y - 1} className="text-[13px] font-semibold" fill={c}>
+              {`${k} · ${n}`}
             </text>
-          </>
-        )}
-        {g.tenth && (
-          <text x={g.tenth.x2 - 6} y={g.tenth.y2 + 16} textAnchor="end" className="fill-muted font-mono text-[12px]">
-            0.1×
-          </text>
-        )}
-        <text x={w - R} y={H - 4} textAnchor="end" className="fill-muted text-[12px]">
+            <text x={PR + 24} y={y + 14} className="fill-(--stx-dim) text-[10.5px]">
+              {sub}
+            </text>
+          </g>
+        ))}
+        <text x={PR} y={H - 4} textAnchor="end" className="fill-(--stx-dim) text-[11px]">
           Liquidity →
         </text>
-        {g.hotList.length > 0 && (
-          <g className="pointer-events-none">
-            <rect x={L + 10} y={T + 8} width={260} height={30 + g.hotList.length * 17} rx={8} fill="#0d0b06" fillOpacity={0.9} stroke="#e3b341" strokeOpacity={0.4} />
-            <text x={L + 22} y={T + 28} className="fill-[#e3b341] text-[13px] font-semibold">
-              Thinnest books for their trade
-            </text>
-            {g.hotList.map((s, i) => (
-              <text key={s.token} x={L + 22} y={T + 48 + i * 17} className="fill-text font-mono text-[12.5px]">
-                {`${s.symbol}  ${(s.volume / s.liquidity).toFixed(1)}× its liquidity`}
-              </text>
-            ))}
-          </g>
-        )}
-        <text x={12} y={T + 4} className="fill-muted text-[12px]" transform={`rotate(-90 12 ${T + 4})`} textAnchor="end">
+        <text x={14} y={T + 4} className="fill-(--stx-dim) text-[11px]" transform={`rotate(-90 14 ${T + 4})`} textAnchor="end">
           24h volume →
         </text>
         {hov && (
           <g className="pointer-events-none">
-            <line x1={L} x2={g.X(hov.liquidity)} y1={g.Y(hov.volume)} y2={g.Y(hov.volume)} stroke="#f2c46d" strokeOpacity=".6" />
-            <line x1={g.X(hov.liquidity)} x2={g.X(hov.liquidity)} y1={g.Y(hov.volume)} y2={H - B} stroke="#f2c46d" strokeOpacity=".6" />
+            <line x1={L} x2={g.X(hov.liquidity)} y1={g.Y(hov.volume)} y2={g.Y(hov.volume)} stroke="#e3b341" strokeOpacity=".5" strokeDasharray="2 3" />
+            <line x1={g.X(hov.liquidity)} x2={g.X(hov.liquidity)} y1={g.Y(hov.volume)} y2={H - B} stroke="#e3b341" strokeOpacity=".5" strokeDasharray="2 3" />
+            <text x={L + 4} y={g.Y(hov.volume) - 5} className="fill-[#e3b341] text-[10.5px]">
+              {usd(hov.volume)}
+            </text>
+            <text x={g.X(hov.liquidity) + 5} y={H - B - 6} className="fill-[#e3b341] text-[10.5px]">
+              {usd(hov.liquidity)}
+            </text>
           </g>
         )}
-        {stocks.map((s, i) => {
-          const x = g.X(s.liquidity), y = g.Y(s.volume), on = shown(s);
+        {/* small marks first, logos on top */}
+        {[...stocks].sort((a, b) => Number(g.marked.has(a.token)) - Number(g.marked.has(b.token)) || a.volume - b.volume).map((s, i) => {
+          const x = g.X(s.liquidity), y = g.Y(s.volume), vis = shown(s), r = g.rad(s), c = col(s.change);
+          const big = g.marked.has(s.token);
           return (
             <a key={s.token} href={`/app/trade/terminal?token=${s.token}`} aria-label={`${s.symbol}: ${usd(s.volume)} volume, ${usd(s.liquidity)} liquidity`}>
-              <g style={{ transform: grown ? `translate(${x}px, ${y}px)` : `translate(${L}px, ${H - B}px)`, opacity: grown ? (on ? 1 : 0.12) : 0, transition: `transform .9s cubic-bezier(.3,1.2,.4,1) ${Math.min(i, 60) * 10}ms, opacity .4s` }}>
-                {hov?.token === s.token && <circle r={g.rad(s) + 6} fill="none" stroke="#f2c46d" className="to-ping" />}
-                {g.hot.has(s.token) && <circle r={g.rad(s) + 3.5} fill="none" stroke="#e3b341" strokeWidth={1.5} />}
-                <circle
-                  r={g.rad(s)}
-                  fill={col(s.change)}
-                  fillOpacity={g.hot.has(s.token) || hov?.token === s.token ? 0.95 : 0.4}
-                  stroke="#0d0b06"
-                  strokeWidth={1.2}
-                  onMouseMove={(e) => {
-                    setHov(s);
-                    onHover(e, s);
-                  }}
-                />
+              <g
+                style={{ transform: `translate(${x}px, ${y}px) scale(${on ? 1 : 0.35})`, opacity: on ? (vis ? 1 : 0.1) : 0, transition: `transform .7s ${EASE} ${delay(x)}ms, opacity .5s ease ${on ? delay(x) : 0}ms` }}
+                onMouseMove={(e) => {
+                  setHov(s);
+                  onHover(e, s);
+                }}
+              >
+                {hov?.token === s.token && <circle r={r + 7} fill="none" stroke="#e3b341" className="to-ping" />}
+                <circle r={r * (big ? 1.9 : 2.6)} fill={c} opacity={big ? 0.13 : 0.08} />
+                {big ? (
+                  <>
+                    <circle r={r + 2} fill="#07080a" stroke={c} strokeWidth={g.hot.has(s.token) ? 2.2 : 1.6} />
+                    <foreignObject x={-r} y={-r} width={r * 2} height={r * 2}>
+                      <div style={{ width: r * 2, height: r * 2, borderRadius: "999px", overflow: "hidden", background: "#111" }}>
+                        <TokenAvatar address={s.token} symbol={s.symbol} stock size={Math.round(r * 2)} className="!rounded-full" />
+                      </div>
+                    </foreignObject>
+                    {g.hot.has(s.token) && <circle r={r + 5.5} fill="none" stroke="#e3b341" strokeOpacity=".55" strokeDasharray="2 3" />}
+                  </>
+                ) : (
+                  <circle r={r} fill={c} fillOpacity={0.85} stroke="#07080a" strokeWidth={1} />
+                )}
               </g>
             </a>
           );
         })}
         {g.labels.map((l) => (
-          <text key={l.s.token} x={l.x} y={l.y} textAnchor={l.anchor} className="pointer-events-none fill-text font-mono text-[12px] font-semibold" style={{ opacity: grown && shown(l.s) ? 1 : 0, transition: "opacity .6s .5s" }}>
-            {l.s.symbol}
-          </text>
+          <g key={l.s.token} className="pointer-events-none" style={{ opacity: on && shown(l.s) ? 1 : 0, transform: on ? "none" : "translateY(4px)", transition: `opacity .5s ease ${delay(g.X(l.s.liquidity)) + 350}ms, transform .5s ${EASE} ${delay(g.X(l.s.liquidity)) + 350}ms` }}>
+            <text x={l.x} y={l.y} textAnchor={l.anchor} className="fill-text text-[12px] font-semibold">
+              {l.s.symbol}
+            </text>
+            <text x={l.x} y={l.y + 13} textAnchor={l.anchor} className="text-[10.5px]" fill={l.s.volume >= l.s.liquidity ? "#e3b341" : "#8a929d"}>
+              {`${(l.s.volume / l.s.liquidity).toFixed(l.s.volume / l.s.liquidity >= 10 ? 0 : 1)}× a day`}
+            </text>
+          </g>
         ))}
       </svg>
     </div>
@@ -196,9 +260,9 @@ export function TurnoverMap({ stocks, grown, onHover }: { stocks: S[]; grown: bo
   const [view, setView] = useState<(typeof VIEWS)[number]["id"]>("map");
   const [move, setMove] = useState<(typeof MOVES)[number]["id"]>("all");
   const [size, setSize] = useState(2);
-  const hot = useMemo(() => [...stocks].sort((a, b) => b.volume / b.liquidity - a.volume / a.liquidity).slice(0, 12), [stocks]);
+  const hot = useMemo(() => [...stocks].filter(ranked).sort((a, b) => b.volume / b.liquidity - a.volume / a.liquidity).slice(0, 12), [stocks]);
   const x = SIZES[size]!;
-  const thin = useMemo(() => [...stocks].filter((s) => s.volume >= 1000).sort((a, b) => impact(x, a.liquidity) - impact(x, b.liquidity)).reverse().slice(0, 12), [stocks, x]);
+  const thin = useMemo(() => [...stocks].filter(ranked).sort((a, b) => impact(x, a.liquidity) - impact(x, b.liquidity)).reverse().slice(0, 12), [stocks, x]);
   const hmax = Math.max(...hot.map((s) => s.volume / s.liquidity), 1);
   const above = stocks.filter((s) => s.volume > s.liquidity).length;
 
@@ -208,7 +272,7 @@ export function TurnoverMap({ stocks, grown, onHover }: { stocks: S[]; grown: bo
       kicker="Turnover"
       title="How hard the liquidity works"
       right={<SubTabs label="View" value={view} onChange={setView} tabs={VIEWS} />}
-      foot={<span>{`Turnover = 24h volume ÷ liquidity. ${above} of ${stocks.length} stock tokens traded more than their whole liquidity in the last day.`}</span>}
+      foot={<span>{`Turnover = 24h volume ÷ liquidity. ${above} of ${stocks.length} stock tokens traded more than their whole liquidity in the last day. Rankings leave out pools under $5K or with under $1K traded.`}</span>}
     >
       <div key={view} className="pane-in px-5 pb-5">
         {view === "map" && (
@@ -220,12 +284,12 @@ export function TurnoverMap({ stocks, grown, onHover }: { stocks: S[]; grown: bo
                 up
               </span>
               <span className="flex items-center gap-1.5">
-                <i className="h-2.5 w-2.5 rounded-full bg-[#ff5a72]" />
+                <i className="h-2.5 w-2.5 rounded-full bg-[#ff4560]" />
                 down
               </span>
-              <span>dot size = trades · shaded = trades more than its depth a day</span>
+              <span>size = 24h volume · logos: the busiest names and the thinnest books · ring = today's move · dashed ring = thinnest books</span>
             </div>
-            <div className="overflow-hidden rounded-2xl bg-(--bay-bg2) p-2">
+            <div className="min-w-0 overflow-hidden rounded-xl bg-(--bay-bg2) p-2">
               <Scatter stocks={stocks} grown={grown} onHover={onHover} move={move} />
             </div>
           </>
@@ -244,7 +308,7 @@ export function TurnoverMap({ stocks, grown, onHover }: { stocks: S[]; grown: bo
                       {s.symbol}
                     </span>
                     <span className="relative h-5 overflow-hidden rounded-md bg-(--bay-bg2)">
-                      <span className={cx("bar-grow absolute inset-y-0 left-0 rounded-md", t >= 1 ? "bg-[#f2c46d]" : "bg-[#f2c46d]/45")} style={{ width: `${Math.max(3, (Math.log10(1 + t) / Math.log10(1 + hmax)) * 100)}%`, animationDelay: `${i * 0.04}s` }} />
+                      <span className={cx("bar-grow absolute inset-y-0 left-0 rounded-md", t >= 1 ? "bg-[#e3b341]" : "bg-[#e3b341]/45")} style={{ width: `${Math.max(3, (Math.log10(1 + t) / Math.log10(1 + hmax)) * 100)}%`, animationDelay: `${i * 0.04}s` }} />
                       <span className="absolute inset-y-0 left-2 flex items-center font-mono text-[12px] font-semibold text-[#1a1306]">{`${t.toFixed(2)}×`}</span>
                     </span>
                     <span className="text-right tabular-nums text-text">{usd(s.volume)}</span>
@@ -264,7 +328,7 @@ export function TurnoverMap({ stocks, grown, onHover }: { stocks: S[]; grown: bo
                 A buy of
                 <span className="font-mono text-[22px] text-text">{usd(x)}</span>
               </span>
-              <input type="range" min={0} max={SIZES.length - 1} step={1} value={size} onChange={(e) => setSize(Number(e.target.value))} className="mt-2 w-full accent-[#f2c46d]" aria-label="Size of the buy" />
+              <input type="range" min={0} max={SIZES.length - 1} step={1} value={size} onChange={(e) => setSize(Number(e.target.value))} className="mt-2 w-full accent-[#e3b341]" aria-label="Size of the buy" />
               <span className="mt-1 flex justify-between font-mono text-[12px] text-muted">
                 {SIZES.map((s) => (
                   <span key={s}>{usd(s)}</span>
@@ -282,9 +346,9 @@ export function TurnoverMap({ stocks, grown, onHover }: { stocks: S[]; grown: bo
                         {s.symbol}
                       </span>
                       <span className="h-3 overflow-hidden rounded-full bg-(--bay-bg2)">
-                        <span className="block h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.min(100, m * 100)}%`, background: m > 0.1 ? "#ff5a72" : m > 0.02 ? "#f2c46d" : "#6fe7a8", transitionDelay: `${i * 25}ms` }} />
+                        <span className="block h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.min(100, m * 100)}%`, background: m > 0.1 ? "#ff5a72" : m > 0.02 ? "#e3b341" : "#6fe7a8", transitionDelay: `${i * 25}ms` }} />
                       </span>
-                      <span className={cx("text-right tabular-nums", m > 0.1 ? "text-flesh" : m > 0.02 ? "text-[#f2c46d]" : "text-leaf")}>{m >= 10 ? ">999%" : `+${(m * 100).toFixed(m < 0.01 ? 2 : 1)}%`}</span>
+                      <span className={cx("text-right tabular-nums", m > 0.1 ? "text-flesh" : m > 0.02 ? "text-[#e3b341]" : "text-leaf")}>{m >= 10 ? ">999%" : `+${(m * 100).toFixed(m < 0.01 ? 2 : 1)}%`}</span>
                       <span className="hidden text-right tabular-nums text-muted sm:block">{`${usd(s.liquidity)} deep`}</span>
                     </a>
                   </li>
