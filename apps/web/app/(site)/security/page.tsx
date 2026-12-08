@@ -20,7 +20,7 @@ const SECTIONS = [
 const TOOLS: [string, string, string][] = [
   ["Token check, Radar, Analytics", "Read the chain and simulate a buy and a sell at the latest block", "Sign or send anything"],
   ["Swap (Terminal, Swap quote)", "Send a Uniswap router swap you confirm in your wallet, with a minimum out", "Take a fee, swap without your signature, or touch any other token"],
-  ["Predict", "Hold your USDG stake in its contract until the market settles", "Send it anywhere but back to you or to the winning side"],
+  ["Agent mandates", "Hold the budget you put into your own mandate; an agent trades it only inside the limits you set", "Let anyone but you withdraw it"],
   ["Agent guard", "Answer allow or deny for a trade an agent asks about", "Trade, sign or hold funds"],
   ["AI chat", "Pass your message to the model and the answer back", "Store, log or train on what you write"],
   ["Wallet tools", "Read what is already public about an address", "Hide it, or move anything"],
@@ -39,7 +39,6 @@ const NEVER = ["Your private keys or seed phrase", "Passwords (there are none)",
 const FEES: [string, string, string?][] = [
   ["Swaps", "No Corbel fee", "you pay the pool's own fee and gas"],
   ["Token check, Radar, Analytics", "Free"],
-  ["Predict", `${1}% of the losing pot`, "goes to the fund that backs refunds"],
   ["AI chat", "Free, 30 messages a day", "while payments are not open"],
   ["Wallet tools", "Free"],
   ["Launch", "Soon", "terms published before it opens"],
@@ -67,7 +66,7 @@ export default function Security() {
       <header className="relative overflow-hidden rounded-[28px] border border-[#242424] bg-[radial-gradient(70%_120%_at_0%_0%,rgba(47,191,114,0.1),transparent_60%),#0d0d0d] p-6 sm:p-10">
         <p className="font-mono text-[12px] uppercase tracking-[0.12em] text-leaf">Security</p>
         <h1 className="mt-3 max-w-3xl font-display text-5xl leading-[0.95] tracking-tight sm:text-6xl">What Corbel can and can&apos;t do with your money.</h1>
-        <p className="mt-5 max-w-2xl text-[16px] text-muted">Short version: your wallet signs every move, Corbel never holds your keys, and the only contract that holds anything is Predict, for the stakes you put in it.</p>
+        <p className="mt-5 max-w-2xl text-[16px] text-muted">Short version: your wallet signs every move, Corbel never holds your keys, and the only contracts that hold your money are the agent mandates you create yourself, for the budget you put in them.</p>
         <nav aria-label="On this page" className="mt-6 flex flex-wrap gap-2">
           {SECTIONS.map(([id, label]) => (
             <a key={id} href={`#${id}`} className="rounded-full border border-[#2a2a2a] px-3 py-1 text-[12.5px] text-text transition-colors hover:border-leaf">
@@ -176,7 +175,10 @@ export default function Security() {
         <div className="mt-6 grid gap-3 sm:grid-cols-3">
           {(
             [
-              ["CorbelPredict", "Live", `${SCAN}/address/0x62230624777b012a316e365c7ab3677159cd73d9`],
+              ["Fee Burn", "Live", `${SCAN}/address/0x8e649485F2800Ec9CB8f1382C6B27c5Cb7782F98`],
+              ["Mandate factory v5", "Live", `${SCAN}/address/0x9e72135ed1e82830eb2705c263033648738637df`],
+              ["Signed verdicts", "Live", `${SCAN}/address/0xE0849932FaCeBA34AE635Eb3784929eBa2bEB812`],
+              ["Holder vote", "Live", `${SCAN}/address/0xf14fdd854925d01c975d8c0e8e93f79295cf1b7a`],
               ["Project Safe, 2 of 3", "Live", `${SCAN}/address/0xcAEC58545DbCEF852ac834577Cd029CD3301741b`],
               ["Audit", "None yet: reviewed in-house, stake small", "/app/account/transparency"],
             ] as const

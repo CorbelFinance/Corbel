@@ -24,8 +24,8 @@ const LEDGER = [
   { part: "Predict", what: "Stake on YES", hash: "0x511547f81bf945d7726d46045fbe884fdcf26898659dfb58829e9fc0bf7058b5", bad: false },
 ];
 const CONTRACTS = [
-  { name: "CorbelPredict", addr: "0x62230624777b012a316e365c7ab3677159cd73d9" },
-  { name: "CorbelMandates", addr: "0x5d4e2ac56fa803e2f9a6403853f6f69acc24de04" },
+  { name: "Fee Burn", addr: "0x8e649485F2800Ec9CB8f1382C6B27c5Cb7782F98" },
+  { name: "CorbelMandates v5", addr: "0x9e72135ed1e82830eb2705c263033648738637df" },
   { name: "Safe, 2 of 3", addr: "0xcAEC58545DbCEF852ac834577Cd029CD3301741b" },
 ];
 
