@@ -27,12 +27,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 const CHAIN_ID_HEX = "0x1237"; // 4663
 const MAX_ATTEMPTS = 7;
-const KNOWN_LOG_WINDOW: Record<string, number> = { "robinhood.drpc.org": 10_000 };
 const DEFAULT_LOG_WINDOW = 25_000;
 /** Window of a query for a single contract, where the node gives it more room (measured 2026-11-24). */
 const KNOWN_WIDE_WINDOW: Record<string, number> = { "rpc.mainnet.chain.robinhood.com": 10_000_000 };
-/** Largest JSON-RPC batch a node takes (drpc's free plan refuses more than 3). */
-const KNOWN_MAX_BATCH: Record<string, number> = { "robinhood.drpc.org": 3 };
 
 type Endpoint = { url: string; host: string; logWindow: number; wideWindow: number; maxBatch: number; fromEnv: boolean; verified: Promise<boolean> | null; ok: boolean };
 type Lane = { id: string; ep: Endpoint; inflight: number; last: number; pausedUntil: number; strikes: number; fails: number };
@@ -76,9 +73,9 @@ function endpoints(fallbackUrl: string): Endpoint[] {
     const host = new URL(url!).host;
     const m = /logs=(\d+)/.exec(frag ?? "");
     const wd = /wide=(\d+)/.exec(frag ?? "");
-    const logWindow = m ? Number(m[1]) : (KNOWN_LOG_WINDOW[host] ?? DEFAULT_LOG_WINDOW);
+    const logWindow = m ? Number(m[1]) : DEFAULT_LOG_WINDOW;
     const b = /batch=(\d+)/.exec(frag ?? "");
-    const maxBatch = b ? Math.max(1, Number(b[1])) : (KNOWN_MAX_BATCH[host] ?? 0);
+    const maxBatch = b ? Math.max(1, Number(b[1])) : 0;
     return { url: url!, host, logWindow, wideWindow: Math.max(logWindow, wd ? Number(wd[1]) : (KNOWN_WIDE_WINDOW[host] ?? 0)), maxBatch, fromEnv, verified: null, ok: true };
   });
 }

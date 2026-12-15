@@ -57,7 +57,7 @@ App tabs: Trust → Check / Radar / API (live console), Account → Dashboard (a
 
 `limiter.ts`. Every chain request goes through lanes: `RPC_LANES` per endpoint (`RPC_URLS`). The least-loaded ready lane takes each request. A 429 pauses only that lane (Retry-After, else exponential) and the request moves on. 5xx, 403 or a node-specific JSON-RPC error (window, plan, pruning) send it to another lane, and five failures in a row rest a lane for 30 s. `eth_getLogs` wider than an endpoint's window (`#logs=N`) never goes to it. Each endpoint is checked for chain 4663 before use. Per lane: `RPC_CONCURRENCY` (4), `RPC_SPACING_MS` (60).
 
-Free keyless endpoints tested 2026-11-13: `rpc.mainnet.chain.robinhood.com` (getLogs 25k+, state overrides, 30 parallel OK) and `robinhood.drpc.org` (getLogs up to 10k blocks on the free plan, state overrides OK). Paid providers with a key are an option for more traffic.
+The public endpoint `rpc.mainnet.chain.robinhood.com` is enough to run it. More endpoints can be added in `RPC_URLS`; `#logs=N&batch=N` states an endpoint's limits.
 
 Base-token balance slots are pinned (`KNOWN_BALANCE_SLOTS`) so quotes never pay for slot discovery.
 

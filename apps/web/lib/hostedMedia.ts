@@ -1,5 +1,5 @@
 /**
- * Pictures, video and voice from the GPU host Public Endpoints (2026-12-01, owner: models only from NEAR AI and the GPU host).
+ * Pictures, video and voice from the GPU host Public Endpoints.
  * One request starts a job (POST /v2/<slug>/run); its status (GET /v2/<slug>/status/<id>) gives the file's address and
  * what the GPU host charged for it, which is what the wallet pays plus its tier's markup. Key: GPU_MEDIA_KEY (Serverless
  * endpoints only). This first set starts from words alone; models that start from a file come next.

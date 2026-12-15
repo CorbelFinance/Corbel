@@ -1,10 +1,39 @@
 {
-  "name": "@corbel/mcp",
-  "version": "0.1.0",
-  "private": true,
+  "name": "corbel-mcp",
+  "mcpName": "finance.corbel/corbel",
+  "version": "0.6.2",
+  "description": "Corbel's MCP server for Robinhood Chain: token checks, swap quotes, ready-to-sign swaps, a pre-trade guard, Corbel Agent answers with signed receipts, Corbel Model runs that direct up to six agents, evals and request traces, spending limits per session and per call, a doctor command, and a scan of MCP configs for keys and payment risks.",
+  "license": "MIT",
   "type": "module",
-  "bin": { "corbel-mcp": "src/server.ts" },
+  "bin": {
+    "corbel-mcp": "dist/server.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "robinhood-chain",
+    "agents",
+    "x402",
+    "security",
+    "agent-wallet"
+  ],
+  "homepage": "https://corbel.finance/docs/mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CorbelFinance/Corbel",
+    "directory": "packages/mcp"
+  },
   "scripts": {
-    "start": "node --experimental-strip-types --no-warnings src/server.ts"
+    "start": "node --experimental-strip-types --no-warnings src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "tsc -p tsconfig.build.json"
   }
 }
